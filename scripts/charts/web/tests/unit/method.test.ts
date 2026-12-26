@@ -33,8 +33,8 @@ test('it names every broker and every type of the server, and the columns that i
 });
 
 test('it names every reason for which the server leaves out a row, and says of no row that it is listed nowhere', () => {
-  const reasons = [...python('holdings.py').matchAll(/leave_out\((.+)\)$/gm)].map(m => m[1]), named = [/without a Ticker/, /an Action that is none/, /an empty Action/, /a Date that is missing/, /Shares, Price or Commission with anything but a number/, /without a number of Shares/];
-  expect(reasons).toHaveLength(5);      // the first of them says two things
+  const reasons = [...python('holdings.py').matchAll(/leave_out\((.+)\)$/gm)].map(m => m[1]), named = [/without a Ticker/, /an Action that is none/, /an empty Action/, /a Date that is missing/, /Shares, Price or Commission with anything but a number/, /without a number of Shares/, /Shares below zero/];
+  expect(reasons).toHaveLength(6);      // the first of them says two things
   for (const name of named) expect(said(['Rows it does not understand'])).toMatch(name);
   expect(said([])).not.toMatch(/listed nowhere|passed over/);
 });

@@ -4,10 +4,16 @@ A fund is worth what it is worth now, divided as its latest list says, so everyt
 from collections import defaultdict
 
 from .answers import fig, share
+from .lists import SAME
 from .portfolio import underlying
 
 ROWS = 20                       # companies listed; the rest of what is only in funds is one line. What is held directly is always listed
 NONE = "Nothing is held now."
+
+
+def company(ticker):
+    """The company behind a holding, as the lists of the funds name it: two classes of its shares are one."""
+    return SAME.get(underlying(ticker), underlying(ticker))
 
 
 def answer(v, contents):
@@ -24,8 +30,8 @@ def answer(v, contents):
             funds.append({"ticker": ticker, "value": fig(value), "named": fig(named, found.get("why"), estimate=True), "count": len(rows or {}),
                           "sources": found.get("sources", []), "instead": found.get("instead", ""), "why": found.get("why", "")})
         if not rows:                                    # a company, or a fund that stays closed
-            direct[underlying(ticker)] += value
-            tickers.setdefault(underlying(ticker), ticker)
+            direct[company(ticker)] += value
+            tickers.setdefault(company(ticker), ticker)
             continue
         for id, (name, part) in rows.items():
             inside[id] += value * part

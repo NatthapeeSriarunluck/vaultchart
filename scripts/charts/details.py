@@ -64,22 +64,24 @@ def ratio_rows(page):
 
 
 def valuation(symbol):
+    """Where its multiples stand among those of five years. None: they could not be read."""
     if not re.fullmatch(r"[A-Z]{1,5}", symbol):
         return []
     try:
         rows = ratio_rows(_get(urllib.request.build_opener(), f"https://stockanalysis.com/stocks/{symbol.lower()}/financials/ratios/?p=quarterly"))
-    except Exception:
-        return []
+    except Exception as e:
+        return [] if getattr(e, "code", None) == 404 else None       # no such page: it is no US stock
     named = [("Price to earnings", "PE Ratio"), ("Price to free cash flow", "P/FCF Ratio")]
     return [{"name": name, **s} for name, row in named if (s := standing(rows.get(row) or []))]
 
 
 def headlines(symbol):
+    """Its newest headlines. None: they could not be read."""
     try:
         q = urllib.parse.urlencode({"q": symbol, "quotesCount": 0, "newsCount": 8})
         news = json.loads(_get(urllib.request.build_opener(), f"https://query2.finance.yahoo.com/v1/finance/search?{q}")).get("news") or []
     except Exception:
-        return []
+        return None
     ours = [n for n in news if symbol in (n.get("relatedTickers") or []) and str(n.get("link", "")).startswith("https://")]
     return [{"title": n.get("title", ""), "publisher": n.get("publisher", ""), "link": n["link"], "t": n.get("providerPublishTime")} for n in ours[:4]]
 
@@ -114,7 +116,11 @@ def figures(symbol):
 
 
 def details(symbol):
+    """Everything the panel shows. `unread`: what could not be read just now, so the answer is not kept. (`partial` is about the figures alone:
+    the page then keeps an earlier whole answer.)"""
     with ThreadPoolExecutor(2) as pool:                              # neither needs the crumb, so neither waits for it
         multiples, news = pool.submit(valuation, symbol), pool.submit(headlines, symbol)
         out = {"symbol": symbol, **figures(symbol)}
-    return {**out, "valuation": multiples.result(), "news": news.result()}
+    also = {"valuation": multiples.result(), "news": news.result()}
+    unread = [name for name, found in also.items() if found is None]
+    return {**out, **{name: found or [] for name, found in also.items()}, **({"unread": unread} if unread else {})}

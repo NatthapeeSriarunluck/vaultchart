@@ -3,7 +3,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { getJSON } from '../../data/json';
 import { shortName } from '../../data/names';
 import { Btn } from '../../ds/Button';
-import { AS_HELD, HOLDINGS, MAIN, changeList, changeLists, namesOf, notAdded, notNamed, putBack, renamed, useUnsaved, without, type Lists } from './lists';
+import { AS_HELD, HOLDINGS, MAIN, added, changeList, changeLists, namesOf, notAdded, notNamed, putBack, renamed, useUnsaved, without, type Lists } from './lists';
 
 /** What has just been done or could not be done, and how to undo it. */
 export type Said = { text: string; undo?: () => void } | undefined;
@@ -17,7 +17,7 @@ export function ListBar({ list, lists, symbols, open, say }: { list: string; lis
   const name = (to: string) => {
     const why = notNamed(to, names, form === 'name' ? list : undefined);
     if (why) return say({ text: why });
-    if (form === 'new') changeLists(now => ({ ...now, [to]: now[to] ?? [] })); else changeLists(now => renamed(now, list, to));
+    if (form === 'new') changeLists(now => added(now, to)); else changeLists(now => renamed(now, list, to));
     open(to); done();
   };
   const remove = () => {

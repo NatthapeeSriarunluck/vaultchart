@@ -19,7 +19,7 @@ export function Seg<T extends string>({ items, value, onChange, label }: { items
 }
 
 /** The looks of a button, for a link that stands among buttons, and of one that is only an icon. */
-export const BTN = `inline-block whitespace-nowrap rounded-control border border-line px-2.5 py-[5px] text-[13px] font-medium text-text no-underline ${OVER}`;
+export const BTN = `inline-block whitespace-nowrap rounded-control border border-line px-2.5 py-[5px] text-[13px] font-medium text-text no-underline max-md:min-h-11 max-md:content-center ${OVER}`;
 export const ICON = `flex h-8 min-w-8 flex-none items-center justify-center gap-1.5 rounded-control px-1.5 text-dim hover:text-text max-md:h-11 max-md:min-w-11 ${OVER}`;
 export function Btn({ on, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { on?: boolean }) {
   return <button {...props} className={cx('whitespace-nowrap rounded-control border border-line px-2.5 py-[5px] text-[13px] font-medium max-md:min-h-11', OVER, on && `border-acc/40 ${ON}`, className)} />;

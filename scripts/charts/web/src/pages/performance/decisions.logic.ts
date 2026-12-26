@@ -28,6 +28,8 @@ export function piled<T>(all: { x: number; item: T }[]): Pile<T>[] {
 
 /** A line of the list: the name of a month, an entry, or the place where the journal begins. */
 export type Row = { month: string } | { begins: string } | { d: Decision };
+/** `begins`, when that line belongs on this page of the list: the page holds something recorded, and what comes after that is older, or is nothing. `next`: the first entry of the page after it. */
+export const borderOn = (page: Decision[], next: Decision | undefined, begins?: string) => begins && page[0]?.date >= begins && (!next || next.date < begins) ? begins : undefined;
 /** The entries under their months, the newest first. `begins`: the day of the journal's first entry, when the list goes further back than that. */
 export function rowsOf(items: Decision[], begins?: string): Row[] {
   const border = begins ? items.findIndex(d => d.date < begins) : -1, line: Row[] = begins ? [{ begins }] : [];

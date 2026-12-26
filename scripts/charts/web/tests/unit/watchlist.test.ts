@@ -1,7 +1,7 @@
 // The lists of the watchlist: what a change does to them, what is refused and in which words, and how their quotes are asked for.
 import { expect, test } from 'vitest';
 import { store } from '../../src/data/store';
-import { AS_HELD, HOLDINGS, MAIN, changeList, holdingOf, namesOf, notAdded, notNamed, putBack, renamed, sharesOf, without } from '../../src/pages/markets/lists';
+import { AS_HELD, HOLDINGS, MAIN, added, changeList, holdingOf, namesOf, notAdded, notNamed, putBack, renamed, sharesOf, without } from '../../src/pages/markets/lists';
 import { batches } from '../../src/pages/markets/quotes';
 
 const HELD = ['AAPL', 'AAPL80.BK', 'DEMOEQ.BKFUND', 'KO', 'META80.BK', 'PTT.BK'], LISTS = { Chips: ['NVDA', 'AMD'], Banks: ['V'], Later: [] };
@@ -40,6 +40,11 @@ test('another name leaves the symbols and the order of the lists, and never take
   expect(Object.entries(renamed(LISTS, 'Chips', 'Semis'))).toEqual([['Semis', ['NVDA', 'AMD']], ['Banks', ['V']], ['Later', []]]);
   expect(renamed(LISTS, 'Chips', 'Banks')).toEqual(LISTS);
   expect(renamed(LISTS, 'Gone', 'Semis')).toEqual(LISTS);
+});
+
+test('a new list is empty under any name, also one that every object has, and does not empty a list that is there', () => {
+  for (const name of ['Cars', 'constructor', '__proto__']) expect(Object.entries(added(LISTS, name)).at(-1)).toEqual([name, []]);
+  expect(added(LISTS, 'Chips')).toEqual(LISTS);
 });
 
 test('a list that is deleted leaves the others, and goes back to its place', () => {

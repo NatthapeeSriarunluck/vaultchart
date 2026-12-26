@@ -39,7 +39,7 @@ function News({ title, lines }: { title: string; lines: ReactNode[] }) {
   const [all, setAll] = useState(false);
   return <div className="mt-6"><h3 className="m-0 mb-1 text-label text-dim uppercase">{title}</h3>
     <ul className="m-0 grid list-none p-0">{all ? lines : lines.slice(0, MOST)}</ul>
-    {lines.length > MOST && <button className={cx(BTN, 'mt-3 max-md:min-h-11')} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${lines.length}`}</button>}
+    {lines.length > MOST && <button className={cx(BTN, 'mt-3')} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${lines.length}`}</button>}
   </div>;
 }
 

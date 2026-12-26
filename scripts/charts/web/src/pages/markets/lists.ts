@@ -22,6 +22,8 @@ export const notAdded = (symbol: string, list: readonly string[]) => !symbol ? '
 /** Why a list cannot have this name. `own`: the one it has now. */
 export const notNamed = (name: string, names: readonly string[], own?: string) => !name ? 'Give the list a name first.' : name !== own && names.includes(name) ? `There is a list “${name}” already.` : undefined;
 
+/** With an empty list of this name, unless there is one. */
+export const added = (lists: Lists, name: string): Lists => Object.hasOwn(lists, name) ? lists : { ...lists, [name]: [] };
 /** A name that is taken meanwhile changes nothing, or the list that has it would be gone. */
 export const renamed = (lists: Lists, from: string, to: string): Lists => Object.hasOwn(lists, to) ? lists : Object.fromEntries(Object.entries(lists).map(([name, symbols]) => [name === from ? to : name, symbols]));
 export const without = (lists: Lists, name: string): Lists => Object.fromEntries(Object.entries(lists).filter(([other]) => other !== name));

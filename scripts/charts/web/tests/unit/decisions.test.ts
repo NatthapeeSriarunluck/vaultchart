@@ -1,7 +1,7 @@
 // What the pages Purchases and Decisions work out for themselves: which rows a filter lets through, the days of a period, what lies on one another in the timeline, and the order of the list.
 import { expect, test } from 'vitest';
 import type { Decision, LotRow } from '../../src/data/api';
-import { daysOf, piled, roomOf, rowsOf, spanOf } from '../../src/pages/performance/decisions.logic';
+import { borderOn, daysOf, piled, roomOf, rowsOf, spanOf } from '../../src/pages/performance/decisions.logic';
 import { EVERY, fits } from '../../src/pages/performance/lots.logic';
 
 const entry = (date: string, lane: Decision['lane'] = 'buy'): Decision => ({ id: `${date}|${lane}`, date, lane, ticker: 'KO', opens: 'KO', amount: null, breaker: '', note: '', no_memo: false });
@@ -38,6 +38,13 @@ test('the list has its months, and the line where the journal begins between wha
   expect(said(rowsOf(all, '2025-10-28'))).toEqual(['2026-05', '2026-05-18', '2026-05-04', '2026-02', '2026-02-10', '2025-10', '2025-10-28', 'begins 2025-10-28', '2025-08', '2025-08-20', '2025-08-11']);
   expect(said(rowsOf(all, '2025-08-15')), 'in the middle of a month its name is said again').toEqual(['2026-05', '2026-05-18', '2026-05-04', '2026-02', '2026-02-10', '2025-10', '2025-10-28', '2025-08', '2025-08-20', 'begins 2025-08-15', '2025-08', '2025-08-11']);
   expect(said(rowsOf(all.slice(0, 1), '2026-05-01')), 'with nothing older it stands last').toEqual(['2026-05', '2026-05-18', 'begins 2026-05-01']);
+});
+
+test('the line where the journal begins stands on one page of the list, also when a page ends there', () => {
+  const on = (begins: string, at: number) => [0, at].map(from => borderOn(all.slice(from, from ? undefined : at), from ? undefined : all[at], begins));
+  expect(on('2025-10-28', 4), 'the first page ends with the first entry of the journal').toEqual(['2025-10-28', undefined]);
+  expect(on('2025-10-28', 3)).toEqual([undefined, '2025-10-28']);
+  expect(on('2025-10-28', 5)).toEqual(['2025-10-28', undefined]);
 });
 
 test('a purchase is let through by its state, its result, and its ticker or name', () => {

@@ -76,7 +76,7 @@ function Pick<T extends string>({ label, items, value, onChange }: { label: stri
     <label className="grid min-w-0 flex-1 gap-1 text-[12px] text-dim md:hidden">{label}<select value={value} onChange={e => onChange(e.target.value as T)} className="h-11 w-full min-w-0 rounded-control border border-line bg-bg px-2 text-[16px] text-ink">{items.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label></>;
 }
 const None = ({ view, show }: { view: Metric; show: () => void }) => view === 'gain' || view === 'loss' ? <EmptyState action={<Btn onClick={show}>Show the value</Btn>}>{view === 'gain' ? 'No holding stands above its cost.' : 'No holding stands below its cost.'}</EmptyState>
-  : <EmptyState action={<Link to="/holdings/closed" className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>Open what was sold</Link>}>Nothing is held now.</EmptyState>;
+  : <EmptyState action={<Link to="/holdings/closed" className={BTN}>Open what was sold</Link>}>Nothing is held now.</EmptyState>;
 
 const Said = ({ label, children }: { label: string; children: ReactNode }) => <div className="flex items-baseline gap-3 max-md:block"><dt className="text-note text-dim">{label}</dt><dd className="m-0 text-body text-ink">{children}</dd></div>;
 const Summary = ({ D }: PageProps) => <dl aria-label="Summary" className="m-0 flex flex-wrap items-baseline gap-x-12 gap-y-3 border-y border-line py-4 max-md:grid max-md:grid-cols-2 max-md:gap-x-5">

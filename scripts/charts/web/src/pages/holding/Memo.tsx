@@ -19,7 +19,7 @@ const WORDS = 'm-0 text-body text-pretty text-text';
 export function Memo({ a, on }: PartProps) {
   if (on.is === 'waiting') return <Block title="Memo"><Room company={/stocks$/.test(a.kind)} /></Block>;
   if (on.is === 'unneeded') return <Block title="Memo"><p className={WORDS}>Only a single company needs one: its five questions ask about one business. A fund, an ETF or bitcoin is not one.</p><MemoLoss a={a} on={on} className="mt-4" /></Block>;
-  if (on.is === 'unread') return <Block title="Memo"><div className="grid justify-items-start gap-4"><p className={WORDS}>{a.now ? 'Whether it has a memo, and what it says, is not known.' : `Whether a memo was kept is not known. ${sentence(on.reason)}`}</p><button onClick={refresh} className={cx(BTN, 'max-md:min-h-11')}>Retry</button></div></Block>;
+  if (on.is === 'unread') return <Block title="Memo"><div className="grid justify-items-start gap-4"><p className={WORDS}>{a.now ? 'Whether it has a memo, and what it says, is not known.' : `Whether a memo was kept is not known. ${sentence(on.reason)}`}</p><button onClick={refresh} className={BTN}>Retry</button></div></Block>;
   if (on.is === 'sold') return <Block title="Memo" scope={on.kept && on.on && `as of ${dated(on.on)}`}>{on.kept ? <><Claim memo={on.kept} />{on.kept.questions.some(q => q.answered == null) && <p className="m-0 mt-3 text-note text-dim">Whether the price was low enough on that day was not written down.</p>}</> : <p className={WORDS}>No memo was kept.</p>}</Block>;
   const { memo, exitBy } = on;
   return <Block title="Memo" scope={memo.draft && <BreakerMark state="draft" worded />}>
