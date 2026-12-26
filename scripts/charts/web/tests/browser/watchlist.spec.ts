@@ -236,12 +236,12 @@ test.describe('the holdings', () => {
   });
 
   test('when they cannot be read it says so, with a way to ask again, and does not say that there are none', async ({ page }) => {
-    const fail = (route: Route) => route.fulfill({ json: { error: 'The Sheet did not answer' } });
-    await page.route(isHeld, fail);
+    const fail = (route: Route) => route.fulfill({ json: { error: 'The Sheet did not answer' } }), either = (url: URL) => isHeld(url) || url.pathname === '/api/portfolio';      // both say what is held
+    await page.route(either, fail);
     await open(page, PATH);
     await expect(main(page)).toContainText('Your holdings could not be read just now.');
     await expect(main(page)).not.toContainText('No holdings found yet.');
-    await page.unroute(isHeld, fail);
+    await page.unroute(either, fail);
     await press(page, 'Try again');
     await expect(row(page, 'KO')).toBeVisible();
     await page.route(isHeld, fail);
@@ -254,6 +254,92 @@ test.describe('the holdings', () => {
     await page.route(isHeld, async route => { const response = await route.fetch(); await route.fulfill({ response, json: { ...await response.json(), positions: [] } }); });
     await open(page, PATH);
     await expect(main(page)).toContainText('No holdings found yet.');
+  });
+});
+
+// What is held is in the main answer too, which is nearly always there first: from an earlier page, or as the copy of an earlier visit.
+test.describe('the holdings, until they are read again', () => {
+  const isMain = (url: URL) => url.pathname === '/api/portfolio', said = (page: Page) => main(page).getByText(/^Holdings as of /);
+  /** Holds the answers back until the function that it gives is called. */
+  const hold = async (page: Page, which: (url: URL) => boolean) => { let go = () => {}; const free = new Promise<void>(done => { go = done; }); await page.route(which, async route => { await free; await route.fallback(); }); return go; };
+  const asks = (page: Page) => { const all: string[] = []; page.on('request', r => { const url = new URL(r.url()); if (isWatch(url)) all.push(url.searchParams.get('symbols')!); }); return all; };
+  const kept = (page: Page, p = 'Total') => expect.poll(() => page.evaluate(p => Object.keys(localStorage).some(k => k.startsWith('vc.cache.') && k.includes(`.${p}.`)), p)).toBe(true);
+  const settled = (page: Page) => page.waitForTimeout(300);
+
+  test('are those of the main answer: the prices do not wait, and the answer about the holdings then changes nothing', async ({ page }) => {
+    const go = await hold(page, isHeld), asked = asks(page);
+    await page.goto(MAIN + PATH);
+    await expect(row(page, 'KO')).toContainText('%');
+    await expect(said(page), 'it was asked just now').toHaveCount(0);
+    const before = await symbols(page), answer = page.waitForResponse(r => isHeld(new URL(r.url())));
+    go();
+    await answer;
+    await settled(page);
+    expect(await symbols(page)).toEqual(before);
+    expect(asked, 'the prices are asked for once').toHaveLength(1);
+  });
+
+  test('are those of the last visit, with the time they are from, and what was bought and sold since is put right in its place', async ({ page }) => {
+    await open(page, PATH);
+    await kept(page);
+    const now = await symbols(page);
+    // As if KO had been bought since that visit, and DIS sold.
+    await page.evaluate(() => { const name = Object.keys(localStorage).find(k => k.startsWith('vc.cache.') && k.includes('.Total.'))!, copy = JSON.parse(localStorage.getItem(name)!), all = copy.said.holdings; all.find((h: { ticker: string }) => h.ticker === 'KO').ticker = 'DIS'; all.sort((a: { ticker: string }, b: { ticker: string }) => a.ticker < b.ticker ? -1 : 1); localStorage.setItem(name, JSON.stringify(copy)); });
+    const go = await hold(page, url => isHeld(url) || isMain(url));
+    await page.goto(MAIN + PATH);
+    await expect(row(page, 'DIS')).toContainText('%');
+    await expect(said(page)).toHaveText('Holdings as of 19:30');
+    await expect(row(page, 'KO')).toHaveCount(0);
+    await row(page, 'V').getByRole('button').click();
+    const place = () => row(page, 'V').boundingBox().then(box => box!.y), top = await place();
+    go();
+    await expect(row(page, 'KO')).toContainText('%');
+    await expect(row(page, 'DIS')).toHaveCount(0);
+    await expect(said(page)).toHaveCount(0);
+    expect(await symbols(page)).toEqual(now);
+    expect(await place(), 'the words that went took no room').toBe(top);
+    await expect(row(page, 'V').getByRole('button'), 'and the one that was chosen still is').toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('are never those of one portfolio only', async ({ page }) => {
+    await open(page, '/holdings?p=Quality');
+    await kept(page, 'Quality');
+    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('vc.cache.') && !k.includes('.Quality.')) localStorage.removeItem(k); });
+    await page.reload();
+    const go = await hold(page, url => isHeld(url) || isMain(url) && url.searchParams.get('p') === 'Total'), asked = asks(page);
+    await expect(main(page).locator('[data-raw]').first()).toBeVisible();
+    await page.getByRole('link', { name: 'Markets', exact: true }).first().click();
+    await expect(main(page)).toContainText('Dip finder');
+    await settled(page);
+    expect(asked).toEqual([]);
+    await expect(stocks(page)).toHaveCount(0);
+    go();
+    await expect(row(page, 'KO')).toBeVisible();
+    expect(asked, 'once, for all of them').toHaveLength(1);
+  });
+
+  test('stay when only the answer about the holdings fails, with the time they are from and a way to ask again', async ({ page }) => {
+    const fail = (route: Route) => route.fulfill({ json: { error: 'The Sheet did not answer' } });
+    await page.route(isHeld, fail);
+    await open(page, PATH);
+    await expect(main(page)).toContainText('Your holdings could not be read again. These are from 19:30.');
+    await expect(row(page, 'KO')).toContainText('%');
+    await page.unroute(isHeld, fail);
+    await press(page, 'Try again');
+    await expect(main(page)).not.toContainText('Your holdings could not be read');
+    await expect(row(page, 'KO')).toBeVisible();
+  });
+
+  test('go with everything else when the sign-in ends', async ({ page, context }) => {
+    await open(page, PATH);
+    await kept(page);
+    await hold(page, url => isHeld(url) || isMain(url));
+    await page.reload();
+    await expect(row(page, 'KO')).toBeVisible();
+    await context.newPage().then(async other => { await other.goto(MAIN + '/icon.svg'); await other.evaluate(() => { new BroadcastChannel('vc-sign-in').postMessage('ended'); }); await other.close(); });
+    await expect(main(page)).toContainText('Your sign-in has ended.');
+    await expect(main(page)).not.toContainText('KO');
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('vc.cache.')))).toEqual([]);
   });
 });
 
@@ -297,7 +383,7 @@ test.describe('the prices', () => {
     });
     await page.route(url => url.pathname === '/api/details', route => route.fulfill({ json: { symbol: 'S0', valuation: [], news: [] } }));
     await open(page, `${PATH}?list=Watchlist`);
-    expect(asked.sort()).toEqual([40, 60]);
+    expect(asked.sort((a, b) => a - b)).toEqual([12, 28, 60]);
     await expect(stocks(page)).toHaveCount(100);
     await expect(stocks(page).filter({ hasText: 'Waiting for a quote' })).toHaveCount(0);
     expect(await bars(page)).toHaveLength(100);
@@ -313,6 +399,84 @@ test.describe('the prices', () => {
     expect(took.ms).toBeLessThan(100);
     await take(page, ['choose', 'Table detail', 'All columns']);
     await expect(table(page).locator('tbody tr')).toHaveCount(100);
+  });
+
+  test.describe('of a long list', () => {
+    const LONG = Array.from({ length: 30 }, (_, i) => `S${i}`), waiting = (page: Page) => stocks(page).filter({ hasText: 'Waiting for a quote' });
+    /** Answers for LONG, each request when `go` is called for it. `fail`: the requests that get an error, by their number. */
+    const answered = async (page: Page, fail: number[] = []) => {
+      const KO = (await (await page.request.get(`${MAIN}/api/watch?symbols=KO`)).json()).KO, asked: string[][] = [], free: (() => void)[] = [], held = LONG.map(() => new Promise<void>(done => { free.push(done); }));
+      await page.route(url => url.pathname === '/api/details', route => route.fulfill({ json: { symbol: 'S0', valuation: [], news: [] } }));
+      await page.route(isWatch, async route => {
+        const wanted = new URL(route.request().url()).searchParams.get('symbols')!.split(','), mine = asked.push(wanted) - 1;
+        await held[mine];
+        await route.fulfill({ json: fail.includes(mine) ? { error: 'Could not reach Yahoo Finance' } : Object.fromEntries(wanted.map(symbol => { const n = Number(symbol.slice(1)); return [symbol, { ...KO, symbol, name: `Company ${symbol}`, last: 10 + n, pct: n / 1000, changes: { ...KO.changes, '1M': n / 100 } }]; })) });
+      });
+      await setStored(page, { watch: LONG });
+      return { asked, go: (n: number) => free[n]() };
+    };
+
+    test('come for the first rows first, and nothing changes its place when the rest comes', async ({ page }) => {
+      const { asked, go } = await answered(page);
+      await page.goto(`${MAIN}${PATH}?list=Watchlist`);
+      await expect(waiting(page)).toHaveCount(30);
+      expect(asked).toEqual([LONG.slice(0, 12)]);
+      go(0);
+      await expect(waiting(page)).toHaveCount(18);
+      await expect(row(page, 'S11')).toContainText('21.00');
+      await expect(company(page)).toContainText('Company S0');
+      expect(await symbols(page)).toEqual(LONG);
+      await expect(chart(page), 'the bars stand in the order of their values, so they wait for all').toHaveCount(0);
+      const places = () => stocks(page).evaluateAll(all => all.map(el => el.getBoundingClientRect().top + scrollY)), before = await places();
+      expect(asked).toEqual([LONG.slice(0, 12), LONG.slice(12)]);
+      go(1);
+      await expect(waiting(page)).toHaveCount(0);
+      expect(await bars(page)).toHaveLength(30);
+      expect(await places()).toEqual(before);
+      go(2);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect.poll(() => asked.length, 'they are renewed together').toBe(3);
+      expect(asked[2]).toEqual(LONG);
+    });
+
+    test('come all at once to the table, whose order they make', async ({ page }) => {
+      const { asked, go } = await answered(page);
+      await page.goto(`${MAIN}${PATH}?list=Watchlist&view=full`);
+      await expect(table(page).locator('tbody tr').first()).toContainText('Waiting for a quote');
+      go(0);
+      await expect(table(page).locator('tbody tr').first()).toContainText('Company S29');
+      expect(asked).toEqual([LONG]);
+    });
+
+    test('stay when those of the rest fail, which is said, and all are asked for again', async ({ page }) => {
+      const { asked, go } = await answered(page, [1]);
+      for (const n of [0, 1, 2]) go(n);
+      await page.goto(`${MAIN}${PATH}?list=Watchlist`);
+      await expect(main(page).getByRole('alert')).toHaveText('Update failed: Could not reach Yahoo Finance');
+      await expect(row(page, 'S0')).toContainText('10.00');
+      await expect(waiting(page)).toHaveCount(18);
+      await main(page).getByRole('button', { name: 'Try again' }).first().click();
+      await expect(waiting(page)).toHaveCount(0);
+      await expect(main(page).getByRole('alert')).toHaveCount(0);
+      expect(asked.map(some => some.length)).toEqual([12, 18, 30]);
+    });
+
+    test('are not asked for any further when the first request fails or the list is left', async ({ page }) => {
+      const { asked, go } = await answered(page, [0]);
+      go(0);
+      await page.goto(`${MAIN}${PATH}?list=Watchlist`);
+      await expect(main(page).getByRole('alert')).toHaveText('Update failed: Could not reach Yahoo Finance');
+      expect(asked).toHaveLength(1);
+      await main(page).getByRole('button', { name: 'Try again' }).first().click();
+      await expect.poll(() => asked.length).toBe(2);
+      await list(page).selectOption('Holdings');
+      await expect.poll(() => asked.length).toBe(3);
+      const answer = page.waitForResponse(r => new URL(r.url()).searchParams.get('symbols') === LONG.slice(0, 12).join());
+      go(1);
+      await (await answer).finished();
+      await page.evaluate(() => fetch('/icon.svg').then(r => r.text()));
+      expect(asked.slice(3)).toEqual([]);
+    });
   });
 });
 
@@ -529,6 +693,32 @@ test.describe('the company beside the list', () => {
     await row(page, 'AAPL80.BK').getByRole('button').click();
     await expect(company(page)).toContainText('Figures for AAPL');
     await expect(company(page)).toContainText('Last 30 sessions of AAPL80', { ignoreCase: true });
+  });
+
+  test('is there at once where the mouse rests before the click, and further on for who goes from row to row', async ({ page }) => {
+    const asked: string[] = [], isDetails = (url: URL) => url.pathname === '/api/details';
+    let answer = () => {}, held = Promise.resolve();
+    await page.route(isDetails, async route => { asked.push(new URL(route.request().url()).searchParams.get('symbol')!); await held; await route.fallback(); });
+    await setStored(page, { watch: ['AAPL', 'MSFT', 'KO', 'NVDA', 'V'] });
+    await open(page, `${PATH}?list=Watchlist`);
+    await expect(company(page).locator('[data-fig="F279"]')).toContainText('Apple');
+    expect(asked, 'nothing is read ahead for who does nothing').toEqual(['AAPL']);
+    held = new Promise(done => { answer = done; });
+    const press = row(page, 'MSFT').getByRole('button', { name: /Microsoft/ });
+    await press.hover();
+    await expect.poll(() => asked).toEqual(['AAPL', 'MSFT']);
+    await press.click();
+    await expect(company(page).locator('[aria-busy="true"]')).toBeVisible();
+    expect(asked, 'the click takes what is on its way').toEqual(['AAPL', 'MSFT']);
+    answer();
+    await expect(company(page).locator('[aria-busy="true"]')).toHaveCount(0);
+    await expect.poll(() => asked, 'the row after it').toEqual(['AAPL', 'MSFT', 'KO']);
+    await shown(page);
+    held = new Promise(done => { answer = done; });
+    await row(page, 'KO').getByRole('button', { name: /Coca/ }).click();
+    await expect(company(page).locator('[data-fig="F279"][data-row="KO"]')).toContainText('Coca');
+    await expect(company(page).locator('[aria-busy="true"]'), 'though the server has not answered').toHaveCount(0);
+    answer();
   });
 
   test('says when its figures could not be read, and asks again', async ({ page }) => {

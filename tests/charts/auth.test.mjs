@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { gate, googleReady, readCookies, safeNext, seal, unseal } from '../../middleware.js';
+import middleware, { gate, googleReady, readCookies, safeNext, seal, unseal } from '../../middleware.js';
 
 const SECRET = 'a-test-secret-that-is-at-least-32-chars';
 const ENV = { VERCEL_ENV: 'production', GOOGLE_CLIENT_ID: 'client-id', GOOGLE_CLIENT_SECRET: 'client-secret', VAULTCHART_SESSION_SECRET: SECRET,
@@ -171,4 +171,12 @@ test('sign-in is refused for another account, an unverified email, a token for a
   const { state, cookie } = await begin();
   const down = await gate(ask(`/auth/callback?code=abc&state=${state}`, cookie), ENV, async () => new Response('no', { status: 400 }), NOW);
   assert.equal(down.headers.get('location'), '/auth/login?error=google');
+});
+
+test('no browser keeps an answer of the gate in the place of a file', async () => {
+  const file = '/assets/Home-BJ9MYOQY.js', preview = { ...ENV, VERCEL_ENV: 'preview' };
+  const answers = [await gate(ask(file), ENV, fetch, NOW), await gate(ask(file), preview), await gate(ask(file), { ...preview, VAULTCHART_PASSWORD: '' }),
+    await gate(ask('/auth/me'), preview), await middleware({ url: 'no address' })];
+  assert.deepEqual(answers.map(r => r.status), [302, 401, 503, 404, 500]);
+  for (const r of answers) assert.equal(r.headers.get('cache-control'), 'no-store', String(r.status));
 });

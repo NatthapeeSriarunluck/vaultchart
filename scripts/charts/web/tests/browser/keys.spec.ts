@@ -171,7 +171,7 @@ test.describe('the palette', () => {
     await expect(option(page, /^NVDA NVIDIA$/)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Enter');
     await expect(holding(page, 'NVIDIA')).toBeVisible();
-    await expect(page.locator('main canvas').first()).toBeVisible();
+    await expect(page.locator('main canvas[role="img"]').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(panel(page)).toHaveCount(0);
     await expect(page).toHaveURL(at('/markets/chart/SPY'));
@@ -378,7 +378,7 @@ test.describe('the palette', () => {
   });
 
   test('what is typed while a window is on its way acts neither on the page nor on the chart', async ({ page }) => {
-    for (const [path, ready] of [['/performance', 'main tbody tr'], ['/markets/chart/SPY', 'main canvas']]) {
+    for (const [path, ready] of [['/performance', 'main tbody tr'], ['/markets/chart/SPY', 'main canvas[role="img"]']]) {
       const go = await holdCode(page, 'Palette');
       await page.goto(MAIN + path);                       // the page never goes quiet while the code is held back
       await expect(page.locator(ready).first()).toBeVisible();
@@ -478,6 +478,20 @@ test.describe('the palette', () => {
     await ask(page, 'spdr');
     await pick(page, /^SPY SPDR/);
     await expect(failed).toHaveCount(0, { timeout: 5000 });
+  });
+
+  test('when the code of the list of shortcuts does not come, the page behind it stays', async ({ browser }) => {
+    const context = await browser.newContext(), page = await context.newPage();      // of its own: the errors in the console are expected here
+    await page.route('**/assets/Palette-*', route => route.abort());
+    const ahead = page.waitForEvent('requestfailed', r => r.url().includes('/Palette-'));
+    await page.goto(MAIN + '/holdings');
+    await ahead;
+    await page.keyboard.press('Shift+Slash');
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' }).getByRole('alert')).toContainText('This list could not be shown.');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.locator('main [data-fig]').first()).toBeVisible();
+    await context.close();
   });
 
   test('when its code does not come a holding still opens, also when the code of the holding did not come ahead', async ({ browser }) => {
@@ -1057,7 +1071,7 @@ test.describe('on the chart page', () => {
 
   test('+ and - zoom, the arrows move the chart, Delete removes a drawing and Ctrl Z brings it back, but not from under the palette', async ({ page }) => {
     await open(page, '/markets/chart/SPY');
-    const picture = async () => { await drawn(page); return page.locator('main canvas').evaluate(el => (el as HTMLCanvasElement).toDataURL()); };
+    const picture = async () => { await drawn(page); return page.locator('main canvas[role="img"]').evaluate(el => (el as HTMLCanvasElement).toDataURL()); };
     const drawings = () => page.evaluate(() => (JSON.parse(localStorage.getItem('vc.drawings') ?? '{}').SPY ?? []).length);
     const was = await width(page);
     for (const [key, way] of [['+', 1], ['-', 0], ['-', -1], ['=', 0]] as const) { await page.keyboard.press(key); expect(Math.sign(Math.round((await width(page) - was) * 100)), key).toBe(way); }
@@ -1067,7 +1081,7 @@ test.describe('on the chart page', () => {
     await page.keyboard.press('ArrowRight');
     expect(await picture() === start, 'and the right arrow moves it back').toBe(true);
     await page.getByTitle(/^Horizontal line/).click();
-    await page.locator('main canvas').click({ position: { x: 400, y: 200 } });
+    await page.locator('main canvas[role="img"]').click({ position: { x: 400, y: 200 } });
     expect(await drawings()).toBe(1);
     await ask(page, 'ab');
     for (const key of ['Backspace', 'Delete', 'Control+z', 'ArrowLeft']) await page.keyboard.press(key);
@@ -1086,7 +1100,7 @@ test.describe('on the chart page', () => {
     await press('Minus Minus');
     expect.soft(await width(page), 'the key of -').toBeLessThan(was);
     await page.getByTitle(/^Horizontal line/).click();
-    await page.locator('main canvas').click({ position: { x: 400, y: 200 } });
+    await page.locator('main canvas[role="img"]').click({ position: { x: 400, y: 200 } });
     await page.keyboard.press('Delete');
     expect(await drawings()).toBe(0);
     await press('KeyZ', CTRL);

@@ -67,5 +67,5 @@ export const notes = (base: string): Note[] => [
     'Prices and exchange rates come from Yahoo Finance and may be delayed. Thai mutual funds have the daily price from Finnomena, which can be some days behind. The dates of earnings come from Finnhub.',
     'A US share counts at its price before and after regular hours too, so its day begins with pre-market. “Today” is each holding’s own latest day of trading against the close before it: during the day in Bangkok a US share still shows the last US session.',
     'A price more than four days old is called old. A holding without any price counts at the price of its last trade and shows no move for the day. Data health lists both.',
-    'An open page reads the prices again every five minutes, and when you come back to it after a minute or more. The Sheet is read at most every five minutes, or at once when you press “Read the Sheet again” at the top.'] },
+    'An open page reads the prices again every five minutes, and when you come back to it after a minute or more. Another page that you open after that long first shows the prices already on screen, and a second later everything is read again. The Sheet is read at most every five minutes, or at once when you press “Read the Sheet again” at the top.'] },
 ];

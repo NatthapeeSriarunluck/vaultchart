@@ -5,6 +5,7 @@ import { moment } from '../../app/Controls';
 import { Link, useChoice } from '../../app/place';
 import { chartPath } from '../../app/routes';
 import { shortName } from '../../data/names';
+import type { Portfolio } from '../../data/scope';
 import { Btn } from '../../ds/Button';
 import { cx } from '../../ds/cx';
 import { EmptyState } from '../../ds/EmptyState';
@@ -14,26 +15,39 @@ import { PAGE, SPACED } from '../../ds/Section';
 import { Skeleton } from '../../ds/Skeleton';
 import { FullPage } from '../holding/Block';
 import { Known } from '../holding/Company';
-import type { Asked, Quote } from '../holding/CompanyData';
+import { expectAbout, type Asked, type Quote } from '../holding/CompanyData';
 import { Dips } from './Dips';
 import { ListBar, type Said } from './ListBar';
 import { AS_HELD, HOLDINGS, MAIN, changeList, holdingOf, namesOf, putBack, sharesOf, useLists } from './lists';
 import { askedFor, useHeld, useQuotes } from './quotes';
 import { Stocks } from './Stocks';
 
-const NOTHING: readonly string[] = [];
+const NOTHING: readonly string[] = [], REST = 80;      // ms that the mouse or the focus rests on a company before what is known of it is read ahead
 
-export function Watchlist() {
-  const { watch, lists } = useLists(), holdings = useHeld(), { held } = holdings, [asked, open] = useChoice('list'), list = namesOf(lists).includes(asked) ? asked : HOLDINGS, filled = list === HOLDINGS || list === AS_HELD;
+/** `D`: the main answer of the Total, if it is here, `at` when it came, and `saved` when that was in an earlier visit. */
+export function Watchlist({ D, at = 0, saved }: { D?: Portfolio; at?: number; saved?: boolean }) {
+  const main = useMemo(() => D?.holdings.length ? { tickers: D.holdings.map(h => h.ticker), at, saved } : undefined, [D, at, saved]);      // that there are none is only said when it was asked just now
+  const { watch, lists } = useLists(), holdings = useHeld(main), { held } = holdings, [asked, open] = useChoice('list'), list = namesOf(lists).includes(asked) ? asked : HOLDINGS, filled = list === HOLDINGS || list === AS_HELD;
   const symbols = useMemo(() => list === HOLDINGS ? held && sharesOf(held) : list === AS_HELD ? held : list === MAIN ? watch : lists[list], [list, held, watch, lists]);
-  const { rows, ...quotes } = useQuotes(symbols ?? NOTHING), [picked, pick] = useState(''), [said, say] = useState<Said>(), chosen = rows.find(r => r.symbol === picked) ?? rows[0];
+  const [view] = useChoice('view'), { rows, partly, ...quotes } = useQuotes(symbols ?? NOTHING, view === 'simple'), [picked, pick] = useState(''), [said, say] = useState<Said>(), chosen = rows.find(r => r.symbol === picked) ?? rows[0];
   const remove = (symbol: string) => {
     const at = symbols!.indexOf(symbol);
     changeList(list, now => now.filter(s => s !== symbol));
     say({ text: `${shortName(symbol)} was removed.`, undo: () => changeList(list, now => now.includes(symbol) ? now : putBack(now, symbol, at)) });
   };
-  const of = { chosen: chosen?.symbol ?? '', onChoose: pick }, company = useRef<HTMLElement>(null), unread = filled && holdings.failed;
+  const rest = useRef({ symbol: '', timer: 0 }), near = (symbol = '') => {
+    if (symbol === rest.current.symbol) return;
+    clearTimeout(rest.current.timer);
+    rest.current = { symbol, timer: symbol ? window.setTimeout(() => expectAbout(symbol), REST) : 0 };
+  };
+  const choose = (symbol: string) => {
+    const from = rows.findIndex(r => r === chosen), to = rows.findIndex(r => r.symbol === symbol), next = Math.abs(to - from) === 1 ? rows[2 * to - from] : undefined;
+    pick(symbol);
+    if (next) expectAbout(next.symbol);      // who went from one row to the one beside it is likely to go on
+  };
+  const of = { chosen: chosen?.symbol ?? '', onChoose: choose, near }, company = useRef<HTMLElement>(null), unread = filled && holdings.failed;
   return <div className={PAGE}>
+    {filled && holdings.saved && !holdings.failed && <p className="absolute right-5 top-0 m-0 text-[12px] leading-4 text-dim max-md:right-3">Holdings as of {moment(holdings.at)}</p>}      {/* in the margin, where the other pages say it */}
     <ListBar list={list} lists={lists} symbols={symbols ?? NOTHING} open={open} say={say} />
     <div className="mt-2 mb-7 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-note text-dim max-md:mb-5">
       <p role="status" className="m-0 text-text empty:hidden">{said?.text}</p>{said?.undo && <Btn onClick={() => { said.undo!(); say(undefined); }}>Undo</Btn>}
@@ -43,8 +57,8 @@ export function Watchlist() {
     </div>
     {symbols && !rows.length || !symbols && unread ? <Empty filled={filled} failed={unread && !held} again={<Again of={holdings} />} /> : <div className="grid gap-x-12 gap-y-9 min-[1000px]:grid-cols-[minmax(0,1fr)_320px]">
       <div className={cx('grid min-w-0 grid-cols-[minmax(0,1fr)] content-start', SPACED)}>
-        <Dips rows={rows} waiting={!symbols || !quotes.error && rows.every(r => !r.asked)} {...of} />
-        <Stocks rows={symbols && rows} {...of} onChoose={symbol => { pick(symbol); if (UNDER.matches) company.current!.scrollIntoView({ behavior: moves() ? 'smooth' : 'auto' }); }} holding={filled && held ? symbol => holdingOf(symbol, held) : undefined} remove={filled ? undefined : remove}
+        <Dips rows={partly ? [] : rows} waiting={!symbols || partly || !quotes.error && rows.every(r => !r.asked)} {...of} />      {/* its bars stand in the order of their values, so they come all at once */}
+        <Stocks rows={symbols && rows} {...of} onChoose={symbol => { choose(symbol); if (UNDER.matches) company.current!.scrollIntoView({ behavior: moves() ? 'smooth' : 'auto' }); }} holding={filled && held ? symbol => holdingOf(symbol, held) : undefined} remove={filled ? undefined : remove}
           note={!filled ? undefined : list === HOLDINGS ? 'A Thai DR stands here as the US share behind it, and funds are left out. “Holdings (as held)” has them all.' : undefined} />
       </div>
       <Chosen box={company} symbol={chosen?.symbol} quote={chosen && askedFor(chosen, quotes)} />

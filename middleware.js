@@ -67,6 +67,8 @@ const redirect = (to, cookies = []) => {
   for (const c of cookies) headers.append('Set-Cookie', c);
   return new Response(null, { status: 302, headers });
 };
+/** A refusal in plain words. Never kept: vercel.json has browsers keep the files under /assets/ for a year, and a refusal must not take the place of one. */
+const refuse = (status, text, headers = {}) => new Response(text, { status, headers: { ...headers, 'Cache-Control': 'no-store' } });
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
 const REASONS = {
@@ -109,7 +111,7 @@ if (location.hash) document.querySelector('a.go').href += encodeURIComponent(loc
 
 function passwordGate(request, env) {
   const password = env.VAULTCHART_PASSWORD;
-  if (!password) return new Response('Vaultchart is locked. Set up Google sign-in or VAULTCHART_PASSWORD in the Vercel project (Settings, Environment Variables), then redeploy.', { status: 503 });
+  if (!password) return refuse(503, 'Vaultchart is locked. Set up Google sign-in or VAULTCHART_PASSWORD in the Vercel project (Settings, Environment Variables), then redeploy.');
   const header = request.headers.get('authorization') || '';
   if (header.startsWith('Basic ')) {
     try {
@@ -117,13 +119,13 @@ function passwordGate(request, env) {
       if (given.slice(given.indexOf(':') + 1) === password) return PASS();
     } catch { /* not valid base64: fall through to the prompt */ }
   }
-  return new Response('Password required.', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="Vaultchart"' } });
+  return refuse(401, 'Password required.', { 'WWW-Authenticate': 'Basic realm="Vaultchart"' });
 }
 
 /** Decide one request: a Response that lets it through, or one that answers it (login page, redirect, refusal). */
 export async function gate(request, env, fetcher = fetch, now = Date.now() / 1000) {
   const url = new URL(request.url), path = url.pathname;
-  if (!googleReady(env)) return path.startsWith('/auth/') ? new Response('Not found', { status: 404 }) : passwordGate(request, env);
+  if (!googleReady(env)) return path.startsWith('/auth/') ? refuse(404, 'Not found') : passwordGate(request, env);
 
   const secret = env.VAULTCHART_SESSION_SECRET, cookies = readCookies(request.headers.get('cookie'));
   const session = await unseal(cookies[SESSION], secret, now);
@@ -172,6 +174,6 @@ export default async function middleware(request) {
   try {
     return await gate(request, process.env);
   } catch (error) {      // never let a fault here open the site; say what went wrong so it can be fixed
-    return new Response('Vaultchart sign-in failed: ' + (error && error.message || error), { status: 500 });
+    return refuse(500, 'Vaultchart sign-in failed: ' + (error && error.message || error));
   }
 }

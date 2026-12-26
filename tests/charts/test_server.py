@@ -1,4 +1,5 @@
 """Checks the ledger reader, the small pure helpers in the server, and what the server does with a Sheet and Yahoo."""
+import gc
 import io
 import json
 import os
@@ -6,12 +7,16 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import weakref
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
 
+from scripts.charts import webull
 from scripts.charts.__main__ import SYMBOL, four_hour
 from scripts.charts.holdings import build
 from scripts.charts.portfolio import kind_of, order_trades, underlying
@@ -288,13 +293,40 @@ def test_a_failed_fund_price_lookup_is_retried_soon_and_says_why(monkeypatch):
     assert server.navs_of("X.BKFUND") == [("2026-12-17", 6.564)] and "X.BKFUND" not in server._nav_errors
 
 
+def test_price_bars_leave_the_memory_once_they_expire_and_nothing_else_does(monkeypatch):
+    import scripts.charts.__main__ as server
+    clock, asked, kept = [1_000_000.0], [], server.cached
+    monkeypatch.setattr(server, "_cache", {})
+    monkeypatch.setattr(server.outside, "now", lambda: clock[0])
+    monkeypatch.setattr(server, "chart", lambda *a: {"bars": [{"c": 1}]})
+    monkeypatch.setattr(server, "cached", lambda key, ttl, fn: asked.append((key[0], ttl)) or kept(key, ttl, fn))
+    has = lambda: {key[0] for key in server._cache}
+
+    def open_chart(query):
+        h = object.__new__(server.Handler)
+        h.path, h.headers, h.reply = "/api/chart?symbol=AAA" + query, {"Host": "localhost"}, lambda code, body: None
+        h.do_GET()
+    open_chart("")
+    open_chart("&recent=1")
+    server.price_bars("AAA", "1d")
+    server.cached(("hist", "AAA"), 20, lambda: {"closes": {}})             # sources() asks when this was read, however long ago
+    longest = {}
+    for kind, ttl in asked:
+        longest[kind] = max(ttl, longest.get(kind, 0))
+    assert server.BARS_KEPT.items() <= longest.items()                     # never dropped while cached() would still give them
+    for later, left in ((14, {"chart", "bars", "hist"}), (16, {"bars", "hist"}), (899, {"bars", "hist"}), (901, {"hist"})):
+        clock[0] = 1_000_000 + later
+        server.cached("something else", 0, lambda: 1)
+        assert has() - {"s"} == left, later
+
+
 def test_the_watchlist_measures_the_day_from_the_same_close_as_a_quote(monkeypatch):
     import scripts.charts.__main__ as server
     day = 86400
     said = yahoo([2.78, 2.76, None], 2.72, 3 * day + 100, [day, 2 * day, 3 * day])      # the newest close is still empty
     said["chart"]["result"][0]["indicators"]["quote"][0].update({name: [1.0, 1.0, None] for name in ("open", "high", "low", "volume")})
     monkeypatch.setattr(server, "_cache", {})
-    monkeypatch.setattr(server, "ext_quote", lambda symbol: None)
+    monkeypatch.setattr(server, "ext_quote", lambda symbol, ask: None)
     monkeypatch.setattr(server, "fetch", lambda *a, **k: said)
     row = server.watch_row("META80.BK")
     assert (row["last"], row["prev"]) == (2.72, 2.76) == (server.quote("META80.BK")["price"], server.quote("META80.BK")["prev"])
@@ -352,6 +384,16 @@ def test_a_watchlist_line_carries_every_change_the_list_shows():
     assert server.watched(None) is None
 
 
+def test_the_first_twelve_symbols_of_a_watchlist_are_read_side_by_side(live, monkeypatch):
+    import threading
+    met = threading.Barrier(12, timeout=5)              # opens only when twelve are waiting at the same time
+    row = {"last": 90.0, "prev": 88.0, "year_high": 120.0, "spark": [], "changes": {}}
+    monkeypatch.setattr(live.server, "_cache", {})
+    monkeypatch.setattr(live.server, "watch_row", lambda symbol: met.wait() is not None and {**row, "symbol": symbol})
+    symbols = [f"S{i}" for i in range(12)]
+    assert [r["symbol"] for r in live.get("/api/watch?symbols=" + ",".join(symbols)).values()] == symbols
+
+
 def test_a_watchlist_line_asks_for_its_history_and_its_price_outside_regular_hours_at_once(monkeypatch):
     import scripts.charts.__main__ as server
     both = threading.Barrier(2, timeout=5)              # opens only when the two requests are waiting at the same time
@@ -359,7 +401,7 @@ def test_a_watchlist_line_asks_for_its_history_and_its_price_outside_regular_hou
     history = {"chart": {"result": [{"meta": {}, "timestamp": [86400, 2 * 86400], "indicators": {"quote": [bars]}}]}}
     monkeypatch.setattr(server, "_cache", {})
     monkeypatch.setattr(server, "fetch", lambda *a, **k: both.wait() is not None and history)
-    monkeypatch.setattr(server, "ext_quote", lambda symbol: both.wait() is not None and {"price": 12.0})
+    monkeypatch.setattr(server, "ext_quote", lambda symbol, ask: both.wait() is not None and {"price": 12.0})
     row = server.watch_row("AAA")
     assert row and (row["last"], row["ext"]) == (11.0, {"price": 12.0})
 
@@ -383,9 +425,11 @@ class Live:
                             ("_sync", {"at": 0.0, "read": 0.0, "ok": None, "error": "", "trades": 0, "changed_at": 0.0}),
                             ("_tab", {"listed": None, "warnings": [], "error": "", "at": 0.0})):
             monkeypatch.setattr(server, name, value)
+        monkeypatch.setattr(server, "yahoo", server.turns.Turns(server.outside.now))
         monkeypatch.setattr(server, "env", lambda key: "")
         monkeypatch.setattr(server, "sheet_url", lambda: "https://sheet.invented/ledger.csv")
         monkeypatch.setattr(server, "today", lambda: date(2026, 5, 20))
+        monkeypatch.setattr(server.webull_check, "CASH_LOG", tmp_path / "webull_cash.json")
         monkeypatch.setattr(server.webull_check, "cash_rows", lambda *a: ([], False))
         monkeypatch.setattr(server.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(self.sheet().encode()))
         monkeypatch.setattr(server, "fetch", self.yahoo)
@@ -397,22 +441,20 @@ class Live:
         symbol = urllib.parse.unquote(path.rsplit("/", 1)[-1])
         if symbol not in self.closes:
             raise LookupError("No data found")
-        closes = dict(self.closes[symbol])
-        if params.get("range") == "5d":
-            closes.update(self.newer.get(symbol, {}))
+        closes = self.closes[symbol] | self.newer.get(symbol, {})
         days = sorted(closes)
         splits = {day: {"date": stamp(day), "numerator": ratio, "denominator": 1} for day, ratio in self.splits.get(symbol, [])}
         return {"chart": {"result": [{"meta": {"currency": "THB", "gmtoffset": 0, "regularMarketPrice": closes[days[-1]], "regularMarketTime": stamp(days[-1])},
                                       "timestamp": [stamp(day) for day in days], "events": {"splits": splits},
                                       "indicators": {"quote": [{"close": [closes[day] for day in days]}]}}]}}
 
-    def get(self, path):
-        """What the server replies to a browser asking for this address."""
+    def get(self, path, beside=None, **headers):
+        """What the server replies to a browser asking for this address. `beside`: how many seconds ago the main answer on its screen came."""
         live = self
 
         class Request(live.server.Handler):
             def __init__(self):
-                self.path, self.headers = path, {"Host": "localhost"}
+                self.path, self.headers = path, {"Host": "localhost"} | ({} if beside is None else {"X-Beside": str(beside)}) | {k.replace("_", "-"): v for k, v in headers.items()}
 
             def reply(self, code, body, *a, **k):
                 self.sent = code, body
@@ -447,7 +489,128 @@ def test_the_trades_of_one_symbol_apply_a_split_older_than_two_years(live):
     assert (trade["qty"], trade["price"]) == (30, 10)                             # 3 x 10 shares at 100 / 10
 
 
-def later(monkeypatch, server, seconds):
+def test_the_marks_of_one_symbol_wait_for_no_other_price(live, monkeypatch):
+    live.closes |= {"AAA.BK": {"2021-01-04": 100.0}, "BBB.BK": {"2021-01-04": 5.0}}
+    live.splits["AAA.BK"] = [("2022-06-01", 10)]
+    live.rows = ["2021-01-04,AAA.BK,Buy,3,100,0,THB,", "2021-01-05,BBB.BK,Buy,1,5,0,THB,", "2021-01-06,X.BKFUND,Buy,7,9,0,THB,"]
+    asked = []
+    monkeypatch.setattr(live.server, "fetch", lambda path, params: asked.append(path.rsplit("/", 1)[-1]) or live.yahoo(path, params))
+    monkeypatch.setattr(live.server, "navs_of", lambda ticker: asked.append(ticker))
+    marks = lambda symbol: [(t["qty"], t["price"]) for t in live.get("/api/trades?symbol=" + symbol)]
+    assert (marks("CCC.BK"), marks("X.BKFUND"), asked) == ([], [(7, 9)], [])      # never traded, and a fund, which has no splits: nothing to ask
+    assert marks("AAA.BK") == marks("AAA.BK") == [(30, 10)] and asked == ["AAA.BK"]
+
+
+def test_marks_whose_splits_cannot_be_read_are_not_shown_at_the_old_prices(live, monkeypatch):
+    clock = [1_000_000.0]
+    monkeypatch.setattr(live.server.outside, "now", lambda: clock[0])
+    live.rows = ["2021-01-04,AAA.BK,Buy,3,100,0,THB,"]
+    live.splits["AAA.BK"] = [("2022-06-01", 10)]
+    said, h = [], object.__new__(live.server.Handler)
+    h.path, h.headers, h.reply = "/api/trades?symbol=AAA.BK", {"Host": "localhost"}, lambda code, body: said.append((code, body))
+    h.do_GET()
+    ((code, body),) = said
+    assert code == 503 and "splits of AAA.BK" in body["error"]
+    live.closes["AAA.BK"] = {"2021-01-04": 100.0}
+    clock[0] += 61                                       # a passing fault lasts a minute
+    assert [(t["qty"], t["price"]) for t in live.get("/api/trades?symbol=AAA.BK")] == [(30, 10)]
+
+
+def test_marks_asked_for_beside_the_whole_portfolio_do_not_read_the_history_twice(live, monkeypatch):
+    server, asked, begun, go = one_holding(live), [], threading.Event(), threading.Event()
+
+    def slow(path, params):
+        if path.endswith("AAA.BK") and "period1" in params:
+            asked.append(path)
+            begun.set()
+            go.wait(10)
+        return live.yahoo(path, params)
+
+    monkeypatch.setattr(server, "fetch", slow)
+    with ThreadPoolExecutor(3) as pool:
+        whole = pool.submit(server.desk)
+        assert begun.wait(10)
+        marks = [pool.submit(server.symbol_trades, "AAA.BK") for _ in range(2)]
+        time.sleep(0.1)                                  # time enough to ask, if they were going to
+        go.set()
+        assert [[t["qty"] for t in m.result()] for m in marks] == [[10], [10]] and whole.result().hist["AAA.BK"]
+    assert len(asked) == 1
+
+
+def test_the_marks_of_every_symbol_agree_with_the_ledger_of_the_whole_portfolio():
+    """On the main fixture: with a split, funds, crypto, Thai shares, what was sold, and what was never traded."""
+    code = ("import json\nfrom scripts.charts import __main__ as app\n"
+            "app.sync_sheet(True)\nrows = json.loads(app.TRADES.read_text(encoding='utf-8'))['trades']\n"
+            "symbols = [*sorted({t['ticker'] for t in rows if t['ticker']}), 'ZZZ']\nmarks = {s: app.symbol_trades(s) for s in symbols}\n"
+            "whole = app.trades_of_today()\nkeys = ('date', 'action', 'qty', 'price', 'currency')\n"
+            "same = {s: [{k: t[k] for k in keys} for t in whole if t['ticker'] == s and t['action'] in ('BUY', 'SELL')] for s in symbols}\n"
+            "print(json.dumps([marks == same, len(symbols), sum(map(len, marks.values())), marks['NVDA'][0]['qty']]))")
+    env = {**os.environ, "VAULTCHART_FIXTURE": str(Path(__file__).parent / "fixtures/main")}
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True, text=True, check=True).stdout
+    same, symbols, marks, bought = json.loads(out)
+    assert same and symbols > 8 and marks > 20 and bought == 4.25 * 4
+
+
+def without_gains(whole):
+    return {**whole, "warnings": [], "positions": [{k: v for k, v in p.items() if k != "gain"} for p in whole["positions"]]}
+
+
+def test_shares_and_costs_wait_for_no_newest_price_and_are_those_of_the_whole_answer(live, monkeypatch):
+    days = {"2021-01-04": 100.0, "2023-01-04": 9.0}
+    live.closes |= {name: dict(days) for name in ("AAA.BK", "BBB.BK", "CCC.BK", "SOLD.BK", "THB=X")}
+    live.splits |= {"AAA.BK": [("2020-06-01", 3), ("2022-06-01", 10)], "BBB.BK": [("2022-06-01", 0.1)]}
+    live.rows = ["2021-01-04,AAA.BK,Buy,3,100,1.5,THB,Dime", "2023-01-04,AAA.BK,Buy,7,9.13,0.7,THB,Webull", "2023-01-05,AAA.BK,Sell,11,9,0.3,THB,Dime",       # a split before the first purchase, and one between two
+                 "2021-01-04,BBB.BK,Buy,10,5,0,THB,", "2023-01-04,BBB.BK,Sell,1,60,0,THB,", "2023-02-01,BBB.BK,Buy,2,55,1,THB,",                              # all sold in the shares of after the split, and bought again
+                 "2021-01-04,CCC.BK,Buy,3,7.1,0.1,USD,Dime", "2021-02-04,X.BKFUND,Buy,7,9,0,THB,", "2021-02-04,SOLD.BK,Buy,1,9,0,THB,", "2021-02-05,SOLD.BK,Sell,1,9,0,THB,"]
+    asked = []
+    monkeypatch.setattr(live.server, "fetch", lambda path, params: asked.append((path.rsplit("/", 1)[-1], "period1" in params)) or live.yahoo(path, params))
+    monkeypatch.setattr(live.server, "navs_of", lambda ticker: asked.append((ticker, False)) or [("2023-01-04", 10.0)])
+    first = live.get("/api/holdings?gain=0")
+    assert sorted(asked) == [(name, True) for name in ("AAA.BK", "BBB.BK", "CCC.BK", "SOLD.BK")]             # the histories that carry the splits, and nothing else
+    assert first == without_gains(live.get("/api/holdings"))
+    assert [(p["ticker"], p["qty"], p["currency"]) for p in first["positions"]] == [("AAA.BK", 26, "THB"), ("BBB.BK", 2, "THB"), ("CCC.BK", 3, "USD"), ("X.BKFUND", 7, "THB")]
+    asked.clear()
+    assert live.get("/api/holdings?gain=0") == first and asked == []
+
+
+def test_shares_and_costs_wait_for_no_newest_price_when_the_sheet_is_read_again(live, monkeypatch):
+    clock, asked = [1_000_000.0], []
+    monkeypatch.setattr(live.server.outside, "now", lambda: clock[0])
+    live.closes["AAA.BK"] = {"2021-01-04": 100.0}
+    live.rows = ["2021-01-04,AAA.BK,Buy,3,100,0,THB,"]
+    first = live.get("/api/holdings?gain=0")
+    clock[0] += live.server.SYNC_EVERY + 1
+    monkeypatch.setattr(live.server, "fetch", lambda path, params: asked.append(path) or live.yahoo(path, params))
+    assert live.get("/api/holdings?gain=0") == first and live.server._sync["at"] == clock[0] and asked == []
+
+
+def test_there_is_no_cost_when_the_splits_of_something_held_cannot_be_read(live):
+    def get():
+        said, h = [], object.__new__(live.server.Handler)
+        h.path, h.headers, h.reply = "/api/holdings?gain=0", {"Host": "localhost"}, lambda code, body: said.append((code, body))
+        h.do_GET()
+        return said[0]
+
+    live.closes["AAA.BK"] = {"2021-01-04": 100.0}
+    live.rows = ["2021-01-04,AAA.BK,Buy,3,100,0,THB,", "2021-01-04,GONE.BK,Buy,3,100,0,THB,", "2021-01-05,GONE.BK,Sell,3,100,0,THB,"]
+    code, body = get()
+    assert code == 200 and [p["ticker"] for p in body["positions"]] == ["AAA.BK"]                             # what was sold long ago needs no history
+    live.rows.append("2021-01-06,NEW.BK,Buy,1,100,0,THB,")
+    live.server.sync_sheet(True)
+    code, body = get()
+    assert code == 503 and "splits of NEW.BK" in body["error"]
+
+
+def test_shares_and_costs_agree_with_the_whole_answer_on_the_main_fixture():
+    """With a split, funds, crypto, Thai shares and what was sold."""
+    code = ("import json\nfrom scripts.charts import __main__ as app\napp.sync_sheet(True)\n"
+            "print(json.dumps([app.holdings_at_cost(), app.holdings_list()]))")
+    env = {**os.environ, "VAULTCHART_FIXTURE": str(Path(__file__).parent / "fixtures/main")}
+    first, whole = json.loads(subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True, text=True, check=True).stdout)
+    assert first == without_gains(whole) and len(first["positions"]) > 8
+
+
+def move_on(monkeypatch, server, seconds):
     now = server.outside.now() + seconds
     monkeypatch.setattr(server.outside, "now", lambda: now)
 
@@ -459,7 +622,7 @@ def test_a_holding_that_looks_sold_out_before_its_split_still_gets_todays_price(
     live.rows = ["2026-01-05,AAA.BK,Buy,10,100,0,THB,", "2026-04-01,AAA.BK,Sell,10,30,0,THB,"]     # 10 bought, 10 sold, 30 still held
     assert live.server.sync_sheet(True)["ok"]
     live.server.portfolio_route("/api/portfolio", {})
-    later(monkeypatch, live.server, 21)                  # the last five days are read once the whole history is not new
+    move_on(monkeypatch, live.server, 21)                  # the last five days are read once the whole history is not new
     answer = live.server.portfolio_route("/api/portfolio", {})
     (held,) = answer["holdings"]
     assert held["shares"]["value"] == 30 and held["price"]["value"] == 25 and held["value"]["value"] == 750
@@ -479,7 +642,7 @@ def test_the_last_five_days_are_not_read_right_after_the_whole_history(live, mon
     server.portfolio_route("/api/portfolio", {})
     assert asked == ["THB=X"]                            # every baht figure depends on it
     asked.clear()
-    later(monkeypatch, server, 21)
+    move_on(monkeypatch, server, 21)
     server.portfolio_route("/api/portfolio", {})
     assert sorted(asked) == ["AAA.BK", "QQQ", "SPY", "THB=X"]
 
@@ -571,6 +734,233 @@ def test_a_sheet_read_while_the_figures_are_being_made_is_in_the_next_answer(liv
     assert [shares(), shares()] == [10, 15]
 
 
+@pytest.fixture
+def later(live, monkeypatch):
+    """The server six minutes after its last answer, on a clock that moves: the Sheet is read again, with every price. `asked` has the requests
+    to Yahoo as (symbol, start or range)."""
+    server, ahead = one_holding(live), [0]
+    monkeypatch.setattr(server.outside, "now", lambda: time.time() + ahead[0])
+    server._cache.clear()
+    live.get("/api/portfolio")
+    server._cache.clear()
+    ahead[0], live.asked, real = 360, [], live.yahoo
+
+    def fetch(path, params):
+        live.asked.append((path.rsplit("/", 1)[-1], params.get("period1") or params["range"]))
+        return real(path, params)
+    monkeypatch.setattr(server, "fetch", fetch)
+    return live
+
+
+def reading_the_sheet(live, monkeypatch, before):
+    monkeypatch.setattr(live.server.urllib.request, "urlopen", lambda *a, **k: before() or io.BytesIO(live.sheet().encode()))
+
+
+def test_the_prices_are_read_while_the_sheet_is_and_none_is_asked_for_twice(later, monkeypatch):
+    seen = []
+    until = time.time() + 5
+
+    def slow_sheet():
+        while time.time() < until and ("THB%3DX", "5d") not in later.asked:
+            time.sleep(0.01)
+        seen.extend(later.asked)
+    reading_the_sheet(later, monkeypatch, slow_sheet)
+    with ThreadPoolExecutor(3) as pool:                  # a page asks for several answers at once
+        answers = list(pool.map(later.get, ["/api/portfolio", "/api/attention", "/api/holdings"]))
+    assert ("THB%3DX", "5d") in seen and answers[0]["holdings"][0]["shares"]["value"] == 10
+    prices = [a for a in later.asked if a[1] == "5d" or isinstance(a[1], int)]
+    assert len({a for a in prices if a[0] == "THB%3DX"}) == 2 and len([a for a in prices if a[0] == "THB%3DX"]) == 2
+
+
+def test_refresh_reads_the_prices_while_the_sheet_is_read(later, monkeypatch):
+    server, seen, until = later.server, [], time.time() + 5
+    server._sync["at"] = server.outside.now()                                  # it was read just now, and is read again all the same
+
+    def slow_sheet():
+        while time.time() < until and ("THB%3DX", "5d") not in later.asked:
+            time.sleep(0.01)
+        seen.extend(later.asked)
+    reading_the_sheet(later, monkeypatch, slow_sheet)
+    later.rows.append("2026-05-19,AAA.BK,Buy,5,11,0,THB,")
+    assert later.get("/api/sync")["ok"] and ("THB%3DX", "5d") in seen
+    assert later.get("/api/portfolio")["holdings"][0]["shares"]["value"] == 15          # the figures are of the new Sheet
+    assert later.asked.count(("THB%3DX", "5d")) == 1
+
+
+@pytest.mark.parametrize("sheet", ["read", "failed", "changed"])
+@pytest.mark.parametrize("prices", ["read", "failed"])
+def test_nothing_is_still_being_read_after_an_answer(later, monkeypatch, sheet, prices):
+    """On Vercel a process sleeps between answers: what it was reading then would fail, and count as no price."""
+    running, real, before = [], later.server.fetch, set(threading.enumerate())
+
+    def slow(path, params):
+        running.append(path)
+        try:
+            time.sleep(0.05)
+            if prices == "failed":
+                raise OSError("no network")
+            return real(path, params)
+        finally:
+            running.remove(path)
+    monkeypatch.setattr(later.server, "fetch", slow)
+    if sheet == "failed":
+        monkeypatch.setattr(later, "sheet", lambda: "<html>Sign in</html>")
+    if sheet == "changed":
+        later.rows.append("2026-05-19,AAA.BK,Buy,5,11,0,THB,")
+    answer = later.get("/api/portfolio")
+    assert not running and set(threading.enumerate()) <= before
+    assert answer["holdings"][0]["shares"]["value"] == (15 if sheet == "changed" and prices == "read" else 10)
+
+
+def test_a_sheet_with_other_trades_ends_the_reading_for_the_trades_before(later, monkeypatch):
+    """A first trade that is earlier than any before needs every history from an earlier day."""
+    server = later.server
+    later.closes |= {f"T{i}.BK": {"2024-01-02": 8.0, "2026-05-18": 10.0} for i in range(40)}
+    later.rows += [f"2026-05-18,T{i}.BK,Buy,10,10,0,THB," for i in range(40)]
+    server.sync_sheet(True)
+    server._sync["at"], server._desk["at"], before, real = 0.0, 0.0, server._sync["changed_at"], server.fetch
+    later.rows.append("2024-01-02,T0.BK,Buy,1,8,0,THB,")
+    until = time.time() + 5
+    histories = lambda: [start for symbol, start in later.asked if isinstance(start, int)]
+
+    def fetch(path, params):                             # no history arrives before the Sheet, which arrives once some are asked for
+        found = real(path, params)
+        while "period1" in params and time.time() < until and server._sync["changed_at"] == before:
+            time.sleep(0.01)
+        return found
+    monkeypatch.setattr(server, "fetch", fetch)
+
+    def slow_sheet():
+        while time.time() < until and not histories():
+            time.sleep(0.01)
+    reading_the_sheet(later, monkeypatch, slow_sheet)
+    held = {h["ticker"]: h["shares"]["value"] for h in later.get("/api/portfolio")["holdings"]}
+    starts = sorted(set(histories()))
+    assert len(held) == 41 and held["T0.BK"] == 11 and len(starts) == 2
+    assert histories().count(starts[1]) < 20                                  # only those begun before the Sheet had been read, of 44
+
+
+def test_reading_ahead_stops_once_it_was_kept_waiting(later, monkeypatch):
+    """What it read first expires after 20 seconds, so anything asked for after a long wait would be asked for twice."""
+    server = later.server
+    server._desk["at"] = 0.0
+    monkeypatch.setattr(server, "DESK_EVERY", 0)                               # so it has waited too long already
+    server.read_ahead(server._sync["changed_at"])
+    assert [a for a in later.asked if a[0] != "SPY"] == []
+
+
+def test_webulls_cash_is_read_beside_the_prices(later, monkeypatch):
+    server, until = later.server, time.time() + 5
+
+    def cash(*a):
+        while time.time() < until and ("THB%3DX", "5d") not in later.asked:
+            time.sleep(0.01)
+        return webull.balance_rows({"2026-05-20": {"THB": 500.0}}), ("THB%3DX", "5d") in later.asked
+    monkeypatch.setattr(server.webull_check, "cash_rows", cash)
+    server._sync["at"] = server.outside.now()                                  # the Sheet needs no reading
+    assert later.get("/api/portfolio")["cash"]["value"]["value"] == 500 and server.desk().health["webull"] == {"live": True, "days": 1}
+
+
+def test_the_webull_check_waits_for_no_price_before_it_asks_webull(later, monkeypatch):
+    monkeypatch.setattr(later.server.webull_check, "check", lambda *a, **k: {"asked before": list(later.asked)})
+    assert later.get("/api/webull") == {"asked before": []}
+
+
+KNOWN = "2026-05-18;AAA.BK,BBB.BK;CCC.BK"
+
+
+@pytest.fixture
+def cold(live, monkeypatch):
+    """A server that has just started and has no trades yet. `asked` has the symbols asked of Yahoo, `ahead` those asked before the Sheet had come."""
+    live.closes |= {f"{t}.BK": {"2026-05-18": 10.0, "2026-05-19": 11.0} for t in ("AAA", "BBB", "CCC", "DDD")}
+    live.rows = ["2026-05-18,AAA.BK,Buy,10,10,0,THB,", "2026-05-18,BBB.BK,Buy,5,10,0,THB,", "2026-05-18,CCC.BK,Buy,3,10,0,THB,", "2026-05-19,CCC.BK,Sell,3,11,0,THB,"]
+    live.asked, live.ahead, real = [], [], live.yahoo
+
+    def fetch(path, params):
+        live.asked.append(urllib.parse.unquote(path.rsplit("/", 1)[-1]))
+        return real(path, params)
+    monkeypatch.setattr(live.server, "fetch", fetch)
+
+    def slow_sheet():
+        until = time.time() + 0.3
+        while time.time() < until and len(set(live.asked)) < 7:
+            time.sleep(0.01)
+        live.ahead = list(live.asked)
+    reading_the_sheet(live, monkeypatch, slow_sheet)
+    return live
+
+
+def test_what_the_browser_saw_last_lets_a_new_server_read_the_prices_beside_the_sheet(cold):
+    before = set(threading.enumerate())
+    with ThreadPoolExecutor(2) as pool:                  # a page asks for two at once
+        answer, _ = pool.map(lambda path: cold.get(path, X_Known=KNOWN), ["/api/portfolio", "/api/attention"])
+    assert {"AAA.BK", "BBB.BK", "CCC.BK", "THB=X", "SPY", "QQQ"} <= set(cold.ahead)
+    assert cold.asked.count("CCC.BK") == 1 and cold.asked.count("AAA.BK") == 1          # the history of each, and none twice
+    assert set(threading.enumerate()) <= before and {h["ticker"]: h["shares"]["value"] for h in answer["holdings"]} == {"AAA.BK": 10, "BBB.BK": 5}
+
+
+HINTS = {"right": KNOWN, "in another order": "2026-05-18;BBB.BK,AAA.BK;CCC.BK", "one was sold since": "2026-05-18;AAA.BK,BBB.BK,CCC.BK;", "one was bought since": "2026-05-18;AAA.BK;CCC.BK",
+         "one is held no more": "2026-05-18;AAA.BK,BBB.BK,DDD.BK;CCC.BK", "another first day": "2020-01-02;AAA.BK,BBB.BK;CCC.BK", "forged": "2026-05-18;ZZZ.BK,DDD.BK;SPY,THB=X",
+         "far too old": "0001-01-01;AAA.BK;", "still to come": "2026-05-21;AAA.BK;", "no day": "2026-02-30;AAA.BK;", "no names": "2026-05-18;;", "two parts": "2026-05-18;AAA.BK", "not a ticker": "2026-05-18;../etc;",
+         "rubbish": "<a>;%00;\u00e9", "too long": "2026-05-18;" + ",".join(["AAA.BK"] * 400) + ";"}
+UNREAD = ("far too old", "still to come", "no day", "no names", "two parts", "not a ticker", "rubbish", "too long")
+
+
+@pytest.mark.parametrize("name", HINTS)
+def test_no_figure_depends_on_what_the_browser_says_it_saw(cold, monkeypatch, name):
+    monkeypatch.setattr(cold.server.outside, "now", lambda: 1779280200.0)
+    pages = ["/api/portfolio", "/api/attention", "/api/lots", "/api/trades"]
+    said = [cold.get(path, X_Known=HINTS[name]) for path in pages]
+    if name in UNREAD:
+        assert cold.ahead == []
+    for path in (cold.server.TRADES, cold.server.ledger_reader.OUT):
+        path.unlink()
+    cold.server._cache.clear()
+    cold.server._sync.update(at=0.0, read=0.0, ok=None, trades=0, changed_at=0.0)
+    cold.server._desk.update(at=0.0, desk=None)
+    before = list(cold.asked)
+    assert [cold.get(path) for path in pages] == said
+    assert cold.ahead == before                          # without a word from the browser nothing is asked for before the Sheet has come
+
+
+def test_a_server_that_has_trades_goes_by_them_alone(cold):
+    cold.get("/api/portfolio")
+    cold.server._cache.clear()
+    cold.server._sync["at"], cold.server._desk["at"] = 0.0, 0.0
+    cold.asked.clear()
+    cold.get("/api/portfolio", X_Known="2026-05-18;DDD.BK;")
+    assert "DDD.BK" not in cold.asked and "AAA.BK" in cold.ahead
+
+
+def test_what_is_read_for_the_browsers_tickers_has_a_limit_and_ends_when_the_sheet_has_others(cold, monkeypatch):
+    server = cold.server
+    names = [f"Z{i}.BK" for i in range(300)]
+    assert {t["ticker"] for t in server.remembered(f"2026-05-18;{','.join(names[:140])};{','.join(names[140:180])}")} - {""} == set(names[:150])
+    until, real = time.time() + 5, server.fetch
+
+    def fetch(path, params):                             # none comes before the Sheet
+        while time.time() < until and server._sync["changed_at"] == 0:
+            time.sleep(0.01)
+        return real(path, params)
+    monkeypatch.setattr(server, "fetch", fetch)
+    cold.get("/api/portfolio", X_Known=f"2026-05-18;{','.join(names[:140])};")
+    assert len([s for s in cold.asked if s.startswith("Z")]) < 20
+
+
+def test_without_a_sheet_a_new_server_does_not_go_on_reading_for_the_browsers_tickers(cold, monkeypatch):
+    server, names = cold.server, ",".join(f"Z{i}.BK" for i in range(140))
+    until, real, before = time.time() + 5, server.fetch, set(threading.enumerate())
+
+    def fetch(path, params):
+        while time.time() < until and server._sync["ok"] is None:
+            time.sleep(0.01)
+        return real(path, params)
+    monkeypatch.setattr(server, "fetch", fetch)
+    monkeypatch.setattr(cold, "sheet", lambda: "<html>Sign in</html>")
+    server.sync_beside_prices(known=f"2026-05-18;{names};")
+    assert len(cold.asked) < 20 and server._desk["desk"] is None and not server.TRADES.exists() and set(threading.enumerate()) <= before
+
+
 def test_a_report_that_is_over_in_new_york_leaves_the_calendar_although_the_list_is_hours_old(live, monkeypatch):
     server, asked = one_holding(live), []
     report = {"symbol": "AAA", "date": "2026-05-19", "days": 0, "when": "", "eps_estimate": None, "revenue_estimate": None}
@@ -597,6 +987,514 @@ def test_the_last_figures_stay_when_the_exchange_rate_cannot_be_read(live, monke
     server.portfolio_route("/api/portfolio", {})
     assert server.desk().hist["THB=X"]["closes"]["2021-01-04"] == 34.0
     assert not [item for item in server.portfolio_route("/api/health", {})["items"] if item["id"] == "stale"]
+
+
+# ----- the answer of a page beside a main answer that is on screen -----
+PARTS = ["/api/lots?", "/api/trades?p=Total", "/api/grid?", "/api/series?", "/api/holding?ticker=AAA.BK", "/api/memos?", "/api/reviews?", "/api/journal?", "/api/decisions?", "/api/look?", "/api/year?y=2026",
+         "/api/plan/rebalance?", "/api/plan/goal?", "/api/health?"]
+
+
+class Clock:
+    """The server with one holding, a clock that a test moves, and a count of how often everything was read."""
+
+    def __init__(self, live, monkeypatch):
+        self.live, self.now, self.reads = live, stamp("2026-05-20") + 36000.0, []
+        monkeypatch.setattr(live.server.outside, "now", lambda: self.now)
+        self.server, real = one_holding(live), live.server.load_desk
+        self.load = real
+        monkeypatch.setattr(live.server, "load_desk", lambda indexes: self.reads.append(indexes) or self.load(indexes))
+
+    def price(self, price):
+        self.live.newer["AAA.BK"] = {"2026-05-20": price}
+        self.live.server._cache.clear()                  # whatever is read from now on has the new price
+
+    def main(self, more=""):
+        return self.live.get("/api/portfolio?" + more)["summary"]["value"]["value"]
+
+    def holding(self, beside=None):
+        return self.live.get("/api/holding?ticker=AAA.BK", beside)["now"]["value"]["value"]
+
+
+@pytest.fixture
+def clock(live, monkeypatch):
+    return Clock(live, monkeypatch)
+
+
+def test_a_page_beside_the_main_answer_is_made_from_the_same_reading_and_waits_for_no_price(clock):
+    assert clock.main() == 100
+    clock.price(20.0)
+    clock.now += 40
+    for part in PARTS:
+        clock.live.get(part, beside=40)
+    assert clock.holding(beside=40) == 100 and len(clock.reads) == 1             # as on the screen it opens over
+    clock.now += 255
+    for part in PARTS:
+        clock.live.get(part, beside=295)
+    assert clock.holding(beside=295) == 100 and len(clock.reads) == 1            # also when that is nearly due to be read again
+    assert clock.main() == 200 and clock.holding(beside=0) == 200 and len(clock.reads) == 2      # a main answer that takes no other's place is never that old
+
+
+def test_a_split_between_two_readings_never_leaves_the_old_shares_beside_the_new_price(clock, monkeypatch):
+    """The price of today is read every 20 seconds, the history that lists the splits every 15 minutes."""
+    live, whole, real = clock.live, [], clock.live.server.fetch
+    monkeypatch.setattr(live.server, "fetch", lambda path, params: ("period1" in params and "AAA.BK" in path and whole.append(clock.now), real(path, params))[1])
+    assert clock.main() == 100 and len(whole) == 1
+    live.closes["AAA.BK"], live.newer["AAA.BK"], live.splits["AAA.BK"] = {"2026-05-18": 1.0}, {"2026-05-20": 1.1}, [("2026-05-20", 10)]
+    for wait in (30, 30, 300, 300):
+        clock.now += wait
+        assert clock.main() == pytest.approx(110)                                # 100 at 1.1, never 10 at 1.1
+    assert len(whole) == 2                                                       # it was read once more, not at every price
+
+
+def test_a_split_that_only_the_last_days_list_does_not_keep_the_page_from_answering(clock, monkeypatch):
+    live, real = clock.live, clock.live.server.fetch
+
+    def fetch(path, params):
+        answer = real(path, params)
+        if "period1" in params:
+            answer["chart"]["result"][0]["events"] = {}
+        return answer
+    monkeypatch.setattr(live.server, "fetch", fetch)
+    clock.main()
+    live.splits["AAA.BK"] = [("2026-05-20", 10)]
+    clock.now += 30
+    assert clock.main() == 100
+
+
+@pytest.mark.parametrize("beside", [None, "", 0, -5, "nan", "abc", "1e400"])
+def test_without_a_main_answer_on_screen_a_page_gets_a_new_reading(clock, beside):
+    clock.main()
+    clock.price(20.0)
+    clock.now += 40
+    assert clock.holding(beside) == 200
+
+
+def test_a_page_is_never_made_from_a_much_older_reading_than_the_main_answer_beside_it(clock):
+    """That may have come from another process, whose reading is newer. And nothing is made from one much over six minutes old."""
+    clock.main()
+    clock.price(20.0)
+    clock.now += 40
+    assert clock.holding(beside=10) == 200
+    clock.price(30.0)
+    clock.now += clock.server.DESK_EVERY + clock.server.BESIDE
+    assert clock.holding(beside=9999) == 300
+
+
+def test_attention_is_not_read_from_an_older_reading_whatever_is_asked_nor_is_an_address_heard_that_asks_for_one(clock):
+    clock.main()
+    for n, (path, beside) in enumerate((("/api/portfolio?beside=60", None), ("/api/attention?beside=60", 60), ("/api/health?beside=60", None)), 2):
+        clock.now += 30
+        clock.live.get(path, beside=beside)
+        assert len(clock.reads) == n
+
+
+# ----- the main answer to another choice, which takes the place of the one on screen -----
+def worth(answer):
+    return answer["summary"]["value"]["value"]
+
+
+def test_another_currency_cost_basis_or_portfolio_is_the_same_moment_and_waits_for_no_price(clock):
+    """Also one that was never opened, and one after another. Its figures are those that a reading made when the first one was would have given."""
+    ways = ["base=USD", "basis=fifo", "base=USD&basis=fifo&p=Total", *("p=" + urllib.parse.quote(line["id"]) for line in clock.live.get("/api/portfolio?")["portfolios"])]
+    then = [clock.live.get("/api/portfolio?" + way) for way in ways]
+    clock.server._desk.update(at=0.0, read=0.0, desk=None)
+    clock.main()
+    reads = len(clock.reads)
+    clock.price(20.0)
+    for age, way, was in zip((25, 40, 59, 59, 59, 59), ways, then):
+        clock.now = clock.server._desk["at"] + age
+        assert clock.live.get("/api/portfolio?" + way, beside=age)["summary"] == was["summary"], way
+    assert len(clock.reads) == reads
+    assert clock.main() == 200                           # what is asked for without one on screen: Refresh, the renewal, a tab one comes back to
+
+
+def test_the_renewal_after_a_page_made_from_older_prices_brings_new_ones_and_the_rows_of_the_sheet_to_all_of_it(clock):
+    clock.main()
+    clock.price(20.0)
+    clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+    clock.now += clock.server.SYNC_EVERY - 1
+    assert clock.holding(beside=299) == 100
+    clock.now += 1
+    assert clock.main() == 300 and clock.holding() == 300 and len(clock.reads) == 2
+
+
+def test_a_main_answer_from_a_process_with_a_much_older_reading_or_none_is_read_anew(clock):
+    """Vercel may send the next request to another one."""
+    clock.main()
+    clock.price(20.0)
+    clock.now += 45
+    assert worth(clock.live.get("/api/portfolio?basis=fifo", beside=25)) == 200          # the one on screen came 20 s after this reading, so it is not of it
+    clock.price(30.0)
+    clock.server._desk.update(at=0.0, read=0.0, desk=None)
+    assert worth(clock.live.get("/api/portfolio?basis=fifo", beside=1)) == 300
+    clock.price(40.0)
+    clock.now += clock.server.DESK_EVERY + clock.server.BESIDE
+    assert worth(clock.live.get("/api/portfolio?basis=fifo", beside=9999)) == 400
+
+
+def test_a_main_answer_to_another_choice_has_the_new_rows_of_the_sheet(clock):
+    clock.main()
+    clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+    assert clock.live.get("/api/sync")["ok"]
+    assert worth(clock.live.get("/api/portfolio?basis=fifo", beside=1)) == 150
+
+
+def test_after_a_failed_reading_a_main_answer_to_another_choice_tries_again(clock):
+    clock.main()
+    real = clock.load
+
+    def fails(indexes):
+        raise OSError("no network")
+
+    clock.load = fails
+    clock.now += 25
+    assert clock.main() == 100 and len(clock.reads) == 2
+    clock.load = real
+    clock.price(20.0)
+    clock.now += 21
+    assert worth(clock.live.get("/api/portfolio?basis=fifo", beside=46)) == 200 and len(clock.reads) == 3
+
+
+def test_a_main_answer_with_a_newly_chosen_index_gets_its_prices(clock):
+    clock.live.closes["NEW"] = {"2026-05-18": 5.0, "2026-05-19": 6.0}
+    clock.main()
+    clock.price(20.0)
+    clock.now += 40
+    answer = clock.live.get("/api/portfolio?basis=fifo&bm=NEW", beside=40)
+    assert worth(answer) == 100 and answer["same_money"]["NEW"]["session"]["value"] is not None and len(clock.reads) == 1      # the moment of the figures on screen
+    clock.now += 21
+    assert worth(clock.live.get("/api/portfolio?basis=fifo&bm=NEW")) == 200 and "NEW" in clock.reads[-1] and len(clock.reads) == 2
+
+
+def test_a_page_after_refresh_has_the_new_rows_of_the_sheet(clock):
+    clock.main()
+    clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+    assert clock.live.get("/api/sync")["ok"]
+    assert clock.holding(beside=1) == 150
+
+
+def test_a_page_beside_the_main_answer_leaves_the_next_reading_of_the_sheet_to_that_one(clock):
+    clock.main()
+    clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+    clock.now += clock.server.SYNC_EVERY - 20
+    assert clock.main() == 100                           # the Sheet is not five minutes old yet
+    clock.now += 40
+    assert clock.holding(beside=40) == 100
+    assert clock.main() == 150 and clock.holding(beside=1) == 150
+
+
+def test_a_page_that_comes_to_a_new_process_reads_the_sheet_itself(clock):
+    clock.main()
+    clock.server._desk.update(at=0.0, read=0.0, desk=None)
+    clock.server._sync.update(at=0.0)
+    clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+    assert clock.holding(beside=40) == 150
+
+
+def test_a_page_has_the_rows_of_a_sheet_that_was_read_while_the_prices_were(clock, monkeypatch):
+    real = clock.load
+
+    def read_meanwhile(indexes):
+        found, clock.load = real(indexes), real
+        clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+        clock.server.sync_sheet(True)
+        return found
+
+    clock.load = read_meanwhile
+    assert clock.main() == 100 and clock.holding(beside=1) == 150
+
+
+def test_after_a_failed_reading_a_page_tries_again_as_soon_as_ever(clock):
+    clock.main()
+    real = clock.load
+
+    def fails(indexes):
+        raise OSError("no network")
+
+    clock.load = fails
+    clock.now += 25
+    assert clock.main() == 100 and len(clock.reads) == 2
+    assert clock.holding(beside=1) == 100 and len(clock.reads) == 2                                  # the failure counts for twenty seconds
+    clock.load = real
+    clock.price(20.0)
+    clock.now += 25
+    assert clock.holding(beside=25) == 200 and len(clock.reads) == 3
+    assert not [item for item in clock.live.get("/api/health")["items"] if item["id"] == "stale"]
+
+
+def test_a_page_with_a_newly_chosen_index_gets_its_prices(clock):
+    clock.live.closes["NEW"] = {"2026-05-18": 5.0, "2026-05-19": 6.0}
+    clock.main()
+    clock.now += 40
+    answer = clock.live.get("/api/grid?bm=NEW", beside=40)
+    assert [index["id"] for index in answer["indexes"]][-1] == "NEW" and len(clock.reads) == 1
+
+
+# ----- a benchmark that is not loaded yet -----
+def asked_of_yahoo(clock, monkeypatch):
+    """The symbols that daily() is asked for from now on."""
+    asked, real = [], clock.server.daily
+    monkeypatch.setattr(clock.server, "daily", lambda symbol, params: asked.append(symbol) or real(symbol, params))
+    return asked
+
+
+def test_a_new_benchmark_has_only_its_own_prices_read_and_gives_what_a_whole_reading_would(clock, monkeypatch):
+    clock.live.closes |= {"NEW": {"2026-05-18": 5.0, "2026-05-19": 6.0}, "SOLD.BK": {"2026-05-18": 3.0, "2026-05-19": 4.0}}
+    clock.live.newer |= {"NEW": {"2026-05-20": 7.0}, "SOLD.BK": {"2026-05-20": 5.0}}
+    clock.live.rows += ["2026-05-18,SOLD.BK,Buy,10,3,0,THB,", "2026-05-19,SOLD.BK,Sell,10,4,0,THB,"]
+    assert clock.live.server.sync_sheet(True)["ok"]
+    clock.main()
+    before, figures, asked = clock.server.desk(), clock.live.get("/api/portfolio?"), asked_of_yahoo(clock, monkeypatch)
+    hist = dict(before.hist)
+    clock.now += 25                                      # the whole histories are no longer new, so what gets today's price reads its last days
+    for bm, reads in (("NEW", {"NEW"}), ("SOLD.BK", {"SOLD.BK"}), ("AAA.BK", set()), ("NONE", {"NONE"})):        # new, sold: without today's price until now, held, unknown
+        asked.clear()
+        clock.live.get("/api/portfolio?bm=" + bm, beside=25)
+        assert set(asked) == reads and len(clock.reads) == 1, bm
+        made = clock.server._desk["desk"]
+        assert made == clock.load(clock.server._desk["indexes"]), bm                                              # with every price and name
+        assert clock.live.get("/api/portfolio?", beside=25) == figures
+    assert before.hist == hist and before is not made                                                             # a request may still be at work with it
+
+
+def test_prices_too_old_for_the_page_are_all_read_again_with_a_new_benchmark(clock):
+    clock.live.closes["NEW"] = {"2026-05-18": 5.0}
+    clock.main()
+    clock.price(20.0)
+    clock.now += 21
+    assert clock.main("bm=NEW") == 200 and len(clock.reads) == 2
+
+
+def test_a_new_benchmark_does_not_make_the_other_prices_count_as_new(clock):
+    clock.live.closes["NEW"] = {"2026-05-18": 5.0}
+    clock.main()
+    clock.price(20.0)
+    clock.now += 15
+    assert clock.main("bm=NEW") == 100
+    clock.now += 6
+    assert clock.main("bm=NEW") == 200
+
+
+def test_a_new_benchmark_that_cannot_be_read_leaves_the_last_figures_and_is_tried_again(clock, monkeypatch):
+    clock.live.closes["NEW"] = {"2026-05-18": 5.0, "2026-05-19": 6.0}
+    clock.main()
+    real = clock.server.daily
+
+    def fails(symbol, params):
+        if symbol == "NEW":
+            raise OSError("no network")
+        return real(symbol, params)
+
+    monkeypatch.setattr(clock.server, "daily", fails)
+    answer = clock.live.get("/api/portfolio?bm=NEW")
+    assert worth(answer) == 100 and answer["same_money"]["NEW"]["value"]["value"] is None
+    assert [item for item in clock.live.get("/api/health")["items"] if item["id"] == "stale"]
+    monkeypatch.setattr(clock.server, "daily", real)
+    assert clock.live.get("/api/portfolio?bm=NEW")["same_money"]["NEW"]["value"]["value"] is not None
+    assert not [item for item in clock.live.get("/api/health")["items"] if item["id"] == "stale"]
+
+
+def test_a_sheet_read_while_a_new_benchmark_is_read_is_in_the_next_answer(clock, monkeypatch):
+    clock.live.closes["NEW"] = {"2026-05-18": 5.0}
+    clock.main()
+    real = clock.server.with_indexes
+
+    def read_meanwhile(*a):
+        found = real(*a)
+        clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+        clock.server.sync_sheet(True)
+        return found
+
+    monkeypatch.setattr(clock.server, "with_indexes", read_meanwhile)
+    assert clock.main("bm=NEW") == 100 and clock.main("bm=NEW") == 150
+
+
+def test_parts_that_ask_for_the_same_new_benchmark_at_once_have_it_read_once(clock, monkeypatch):
+    clock.live.closes["NEW"] = {"2026-05-18": 5.0, "2026-05-19": 6.0}
+    clock.main()
+    clock.now += 40
+    asked, got, real = asked_of_yahoo(clock, monkeypatch), [], clock.server.with_indexes
+    monkeypatch.setattr(clock.server, "with_indexes", lambda *a: time.sleep(0.2) or real(*a))                    # long enough for the others to arrive
+    threads = [threading.Thread(target=lambda path=path: got.append(clock.live.get(path + "bm=NEW", beside=40))) for path in ("/api/portfolio?", "/api/grid?", "/api/series?kind=return&")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert len(got) == 3 and asked == ["NEW"] and len(clock.reads) == 1                            # its history, which has its last days
+
+
+class Slowly:
+    """A reading that has begun and goes on until this is left, with the main answer that waits for it. `got` is what came of that."""
+
+    def __init__(self, clock, ends=lambda: None):
+        self.clock, self.ends, self.begun, self.go, self.got, self.others = clock, ends, threading.Event(), threading.Event(), {}, []
+
+    def __enter__(self):
+        clock, real = self.clock, self.clock.load
+
+        def load(indexes):
+            self.begun.set()
+            assert self.go.wait(10)
+            clock.load = real
+            self.ends()
+            return real(indexes)
+
+        clock.load = load
+        self.main = threading.Thread(target=lambda: self.got.update(main=clock.main()))
+        self.main.start()
+        assert self.begun.wait(10)
+        return self
+
+    def __exit__(self, *_):
+        self.go.set()
+        [thread.join(10) for thread in (self.main, *self.others)]
+
+    def waits(self, does):
+        """Whether what is done now has to wait for the reading."""
+        done = threading.Event()
+        self.others.append(threading.Thread(target=lambda: (does(), done.set())))
+        self.others[-1].start()
+        return not done.wait(0.3)
+
+
+def test_while_a_reading_is_under_way_a_page_beside_the_older_figures_agrees_with_those_and_does_not_wait(clock):
+    clock.main()
+    clock.price(20.0)
+    clock.now += 80
+    with Slowly(clock) as reading:
+        got = []
+        assert not reading.waits(lambda: got.append(clock.holding(beside=80)))
+        for part in [*PARTS, "/api/portfolio?base=USD", "/api/portfolio?basis=fifo"]:
+            assert not reading.waits(lambda: clock.live.get(part, beside=80)), part
+        assert got == [100] and len(clock.reads) == 2
+    assert reading.got == {"main": 200} and clock.holding(beside=1) == 200 and len(clock.reads) == 2        # from then on everything is of the new one
+
+
+def test_while_a_reading_is_under_way_what_wants_new_figures_waits_for_it(clock):
+    clock.main()
+    clock.price(20.0)
+    clock.now += 80
+    got = []
+    with Slowly(clock) as reading:
+        for path, beside in (("/api/holding?ticker=AAA.BK", None), ("/api/holding?ticker=AAA.BK", 30), ("/api/attention?", 80), ("/api/health?", None), ("/api/grid?bm=NEW", 80)):
+            assert reading.waits(lambda: got.append(clock.live.get(path, beside))), (path, beside)
+    assert reading.got == {"main": 200}
+
+
+def test_a_sheet_with_other_rows_or_portfolios_is_in_every_page_from_the_moment_it_was_read(clock, monkeypatch):
+    clock.main()
+    clock.now += clock.server.SYNC_EVERY
+    clock.live.rows.append("2026-05-20,AAA.BK,Buy,5,10,0,THB,")
+    with Slowly(clock) as reading:                       # the main answer has read the Sheet, and now reads the prices
+        got = []
+        assert reading.waits(lambda: got.append(clock.holding(beside=299)))
+    assert reading.got == {"main": 150}
+    clock.now += clock.server.SYNC_EVERY
+    monkeypatch.setattr(clock.server, "sync_portfolios", lambda: clock.server._tab.update(listed={"AAA.BK": "Growth"}))
+    with Slowly(clock) as reading:
+        assert reading.waits(lambda: clock.holding(beside=299))
+
+
+def test_a_sheet_that_was_read_again_and_is_the_same_keeps_no_page_waiting(clock):
+    clock.main()
+    clock.price(20.0)
+    clock.now += clock.server.SYNC_EVERY + 25
+    with Slowly(clock) as reading:
+        got = []
+        assert not reading.waits(lambda: got.append(clock.holding(beside=325)))
+        assert got == [100]
+    assert reading.got == {"main": 200}
+
+
+def health_says(clock, beside=None):
+    said = clock.live.get("/api/health?", beside)
+    return {item["id"]: item["lines"] for item in said["items"]}, {s["id"]: (s["ok"], s["at"]) for s in said["sources"]}
+
+
+def test_data_health_beside_the_main_answer_is_that_of_its_reading_with_the_times_of_that_one(clock):
+    began = clock.now
+    clock.main()
+    before = health_says(clock)
+    clock.live.newer.clear()
+    clock.live.closes.pop("AAA.BK")
+    clock.live.server._cache.pop(next(key for key in clock.live.server._cache if key[:2] == ("hist", "AAA.BK")))        # from now on its price cannot be read
+    clock.now += 80
+    with Slowly(clock) as reading:
+        got = []
+        assert not reading.waits(lambda: got.append(health_says(clock, beside=80)))
+        assert got == [before] and before[1]["memos"][1] == began                   # not the time of the reading that is under way
+    found, _ = health_says(clock, beside=1)
+    assert "late" in found and "late" not in before[0] and len(clock.reads) == 2        # with the new figures comes what is wrong with them
+
+
+def test_a_sheet_that_could_not_be_read_a_moment_ago_is_in_data_health_beside_an_older_reading_too(clock, monkeypatch):
+    clock.main()
+    sheet = clock.live.sheet
+    for said, wrong in (("<html>Sign in</html>", True), ("<html>Sign in</html>", True), (None, False)):
+        clock.now += 40
+        monkeypatch.setattr(clock.live, "sheet", (lambda: said) if said else sheet)
+        clock.server.sync_sheet(force=True)
+        items, sources = health_says(clock, beside=40)
+        assert ("sheet" in items, sources["sheet"][0]) == (wrong, not wrong)
+
+
+def test_rows_of_the_portfolios_tab_that_were_just_read_are_in_data_health_beside_an_older_reading_too(clock, monkeypatch):
+    clock.main()
+    clock.now += 40
+    monkeypatch.setattr(clock.server, "sync_portfolios", lambda: clock.server._tab.update(warnings=["Row 3 has no ticker."]))
+    clock.server.sync_sheet(force=True)
+    assert health_says(clock, beside=40)[0]["portfolio_rows"] == ["Row 3 has no ticker."]
+
+
+def test_after_a_reading_that_fails_data_health_says_so_beside_an_older_main_answer(clock):
+    def fails(indexes):
+        raise OSError("no network")
+
+    clock.main()
+    clock.load = fails
+    clock.now += 40
+    clock.main("bm=NEW")
+    assert "stale" in health_says(clock, beside=40)[0]
+
+
+def test_after_a_reading_that_fails_the_one_before_it_is_leaned_on_no_more(clock):
+    def fails():
+        raise OSError("no network")
+
+    clock.main()
+    clock.price(20.0)
+    clock.now += 80
+    with Slowly(clock, fails) as reading:
+        assert not reading.waits(lambda: clock.holding(beside=80))
+    assert reading.got == {"main": 100}
+    clock.now += 21
+    assert clock.holding(beside=101) == 200 and len(clock.reads) == 3
+
+
+def test_pages_of_the_last_reading_and_a_new_reading_at_once_give_whole_answers(clock):
+    """Many readings one after another, each with another price, while pages are made from whatever is there: each is of one reading, and a replaced Desk goes."""
+    clock.main()
+    seen, wrong, stop = set(), [], threading.Event()
+
+    def pages():
+        while not stop.wait(0.005):
+            try:
+                seen.update((clock.holding(beside=80), worth(clock.live.get("/api/portfolio?basis=fifo", beside=80))))
+            except Exception as e:
+                wrong.append(repr(e))
+
+    threads = [threading.Thread(target=pages) for _ in range(4)]
+    [t.start() for t in threads]
+    gone = []
+    for n in range(2, 14):
+        gone.append(weakref.ref(clock.server._desk["desk"]))
+        clock.price(float(n))
+        clock.now += 21
+        assert clock.main() == n * 10
+    stop.set()
+    [t.join(10) for t in threads]
+    gc.collect()
+    assert not wrong and len(seen) > 3 and seen <= {n * 10 for n in range(1, 14)} and not [desk for desk in gone if desk()]
 
 
 def test_a_failed_reading_of_a_history_keeps_the_one_before_with_its_splits(live, monkeypatch):
@@ -638,8 +1536,8 @@ def test_a_benchmark_without_prices_breaks_nothing_after_it(live, monkeypatch):
 
 def test_no_more_benchmarks_are_answered_than_are_kept_loaded(live, monkeypatch):
     server, loads = one_holding(live), []
-    real = server.load_desk
-    monkeypatch.setattr(server, "load_desk", lambda indexes: loads.append(indexes) or real(indexes))
+    for name in ("load_desk", "with_indexes"):
+        monkeypatch.setattr(server, name, lambda *a, real=getattr(server, name): loads.append(a[-1]) or real(*a))
     for _ in range(3):
         server.portfolio_route("/api/portfolio", {"bm": "AAA,BBB,CCC,DDD,EEE"})
     assert len(loads) == 1
@@ -686,7 +1584,7 @@ def test_the_price_after_hours_replaces_the_close_of_the_day_it_belongs_to(live,
     live.rows = ["2026-05-18,AAA,Buy,10,10,0,USD,"]
     real = server.daily
     monkeypatch.setattr(server, "daily", lambda symbol, params: {"currency": "USD", "closes": {"2026-05-18": 10.0, "2026-05-19": 11.0}, "splits": [], "divs": []} if symbol == "AAA" else real(symbol, params))
-    monkeypatch.setattr(server, "ext_quote", lambda symbol: {"price": 12.0, "day": "2026-05-19", "session": "post"} if symbol == "AAA" else None)
+    monkeypatch.setattr(server, "ext_quote", lambda symbol, ask: {"price": 12.0, "day": "2026-05-19", "session": "post"} if symbol == "AAA" else None)
     assert server.sync_sheet(True)["ok"]
     row = server.portfolio_route("/api/portfolio", {})["holdings"][0]
     assert (row["price"]["value"], row["session"]) == (12.0, "post")
@@ -697,7 +1595,7 @@ def test_spys_session_is_asked_for_once_a_load_and_no_history_waits_for_it(live,
     real = server.cached
     monkeypatch.setattr(server, "cached", lambda key, ttl, fn: fn() if key == ("ext", "SPY") else real(key, ttl, fn))       # so a second ask would be seen
     monkeypatch.setattr(server, "daily", lambda symbol, params: read.set() or {"currency": "USD", "closes": {"2026-05-18": 10.0}, "splits": [], "divs": []})
-    monkeypatch.setattr(server, "ext_quote", lambda symbol: asked.append((symbol, read.wait(5))) if symbol == "SPY" else None)
+    monkeypatch.setattr(server, "ext_quote", lambda symbol, ask: asked.append((symbol, read.wait(5))) if symbol == "SPY" else None)
     assert server.sync_sheet(True)["ok"]
     server.load_desk(("SPY", "QQQ"))
     assert asked == [("SPY", True)]                     # True: a history was read while SPY's answer was still out
@@ -754,6 +1652,176 @@ def test_a_memo_file_that_is_not_there_has_no_time(live, monkeypatch):
     monkeypatch.setattr(server, "load_memos", lambda path: {"as_of": "2026-05-18", "stocks": {}})
     server._desk["at"] = 0.0
     assert source()["ok"] and source()["at"] == server._desk["at"] > 0
+
+
+class Yahoo:
+    """An invented Yahoo with its own clock, that turns away whoever comes while `most` others are being answered, and counts who is there."""
+
+    def __init__(self, monkeypatch, most, code=429, headers=()):
+        import scripts.charts.__main__ as server
+        self.most, self.code, self.headers, self.lock, self.there, self.peak, self.answers, self.now = most, code, dict(headers), threading.Lock(), 0, 0, [], 1000.0
+        self.turns = server.turns.Turns(lambda: self.now)
+        monkeypatch.setattr(server, "yahoo", self.turns)
+        monkeypatch.setattr(server.outside, "open_url", self.answer)
+        self.ask = lambda: server.fetch_in_turn("/x", {})
+
+    def answer(self, request, timeout):
+        with self.lock:
+            self.there += 1
+            self.peak, code = max(self.peak, self.there), self.code if self.there > self.most else 200
+            self.answers.append(code)
+        time.sleep(.01)
+        with self.lock:
+            self.there -= 1
+        if code != 200:
+            raise urllib.error.HTTPError(request.full_url, code, "No", self.headers, io.BytesIO(b"Edge: Too Many Requests"))
+        return io.BytesIO(b"{}")
+
+    def ask_many(self, many):
+        """How many of them got an answer; `peak` and `answers` are of these alone."""
+        def one(i):
+            try:
+                return self.ask() == {}
+            except LookupError:
+                return False
+        self.peak, self.answers = 0, []
+        with ThreadPoolExecutor(40) as pool:
+            return sum(pool.map(one, range(many)))
+
+
+def test_a_watchlist_line_does_not_wait_behind_the_prices_of_the_portfolio(monkeypatch):
+    import scripts.charts.__main__ as server
+    yahoo, go_on = Yahoo(monkeypatch, most=99), threading.Event()
+    monkeypatch.setattr(server, "_cache", {})
+    with ThreadPoolExecutor(8) as pool:
+        for _ in range(8):                          # as many as may ask, none of them answered yet
+            pool.submit(yahoo.turns.ask, lambda: go_on.wait(5))
+        while yahoo.turns.asking < 8:
+            time.sleep(.001)
+        try:
+            with ThreadPoolExecutor(1) as line:     # Yahoo has no such symbol here; what counts is that it was asked
+                line.submit(server.watch_row, "AAA").result(2)
+        finally:
+            go_on.set()
+    assert yahoo.answers == [200, 200]
+
+
+def test_what_goes_ahead_of_the_queue_takes_its_turn_once_yahoo_refuses_it(monkeypatch):
+    import scripts.charts.__main__ as server
+    yahoo = Yahoo(monkeypatch, most=0)
+    refused = iter([True])
+    monkeypatch.setattr(server, "fetch", lambda path, params: yahoo.answer(urllib.request.Request("https://yahoo.invented"), 1) if next(refused, False) else {"asking": yahoo.turns.asking})
+    assert server.fetch_now("/x", {}) == {"asking": 1} and yahoo.answers == [429]           # so an answer that others share is not lost
+    yahoo.turns.shut_until = yahoo.now + 20
+    with pytest.raises(server.turns.Refused):
+        server.fetch_now("/x", {})
+    assert yahoo.answers == [429]                                                           # and while Yahoo refuses everything it is not asked
+
+
+def test_yahoo_is_asked_for_eight_things_at_once_and_for_more_only_while_it_answers(monkeypatch):
+    yahoo = Yahoo(monkeypatch, most=99)
+    assert yahoo.ask_many(8) == 8 and yahoo.peak <= 8
+    assert yahoo.ask_many(80) == 80 and yahoo.peak == 12 and yahoo.turns.asking == 0
+
+
+@pytest.mark.parametrize("most", [3, 5, 7, 10])
+def test_what_yahoo_turns_away_is_asked_again_with_fewer_at_once(monkeypatch, most):
+    yahoo = Yahoo(monkeypatch, most)
+    assert yahoo.ask_many(80) == 80 and yahoo.answers.count(429) <= 20                      # nobody goes without an answer
+    assert yahoo.ask_many(80) == 80 and yahoo.peak <= most and set(yahoo.answers) == {200}  # and it stays that way
+    yahoo.most, yahoo.now = 99, yahoo.now + 3600
+    assert yahoo.ask_many(80) == 80 and yahoo.peak == 12                                    # until a while has gone well
+
+
+@pytest.mark.parametrize("code", [429, 999, 403])
+def test_a_yahoo_that_refuses_everything_is_left_alone_but_for_one_request_now_and_then(monkeypatch, code):
+    yahoo = Yahoo(monkeypatch, 0, code)
+    assert yahoo.ask_many(80) == 0 and len(yahoo.answers) <= 20
+    assert yahoo.ask_many(80) == 0 and not yahoo.answers
+    yahoo.now += 21
+    assert yahoo.ask_many(80) == 0 and len(yahoo.answers) == 1
+    yahoo.most, yahoo.now = 99, yahoo.now + 21
+    assert yahoo.ask_many(80) == 80 and yahoo.peak <= 8
+
+
+def test_one_symbol_that_yahoo_forbids_does_not_hold_up_the_others(monkeypatch):
+    import scripts.charts.__main__ as server
+    yahoo = Yahoo(monkeypatch, 99)
+
+    def forbidden():
+        error = LookupError("Yahoo returned HTTP 403")
+        error.code = 403
+        raise error
+
+    def one(i):
+        try:
+            return yahoo.turns.ask(forbidden) if i == 20 else yahoo.ask()
+        except LookupError as e:
+            return e
+    with ThreadPoolExecutor(40) as pool:
+        found = list(pool.map(one, range(80)))
+    assert found.count({}) == 79 and "403" in str(found[20]) and not isinstance(found[20], server.turns.Refused)
+
+
+def test_yahoo_is_left_alone_for_as_long_as_it_says(monkeypatch):
+    yahoo = Yahoo(monkeypatch, 0, headers={"Retry-After": "120"})
+    assert yahoo.ask_many(80) == 0 and len(yahoo.answers) <= 8
+    yahoo.now += 119
+    assert yahoo.ask_many(80) == 0 and not yahoo.answers
+
+
+def test_a_chart_does_not_wait_for_the_histories(monkeypatch):
+    import scripts.charts.__main__ as server
+    yahoo = Yahoo(monkeypatch, 99)
+    yahoo.turns.limit = yahoo.turns.asking = 8                                              # every place is taken, and none comes free
+    assert server.fetch("/x", {}) == {}
+
+
+def test_a_refused_reading_changes_no_figure_and_says_so(live, monkeypatch):
+    server, clock = one_holding(live), [1_779_235_200.0]
+    monkeypatch.setattr(server.outside, "now", lambda: clock[0])
+    monkeypatch.setattr(server, "yahoo", server.turns.Turns(lambda: clock[0]))
+    figures = lambda: server.portfolio_route("/api/portfolio", {})["holdings"][0]["value"]["value"]
+    live.closes["AAA.BK"] = {"2026-05-18": 10.0}
+    live.newer["AAA.BK"] = {"2026-05-20": 12.0}
+    refuse = [True]
+
+    def yahoo(path, params):
+        if refuse[0]:
+            raise refusal()
+        return live.yahoo(path, params)
+
+    def refusal():
+        error = LookupError("Yahoo returned HTTP 429")
+        error.code = 429
+        return error
+
+    monkeypatch.setattr(server, "fetch", yahoo)
+    with pytest.raises(server.NoRate, match="turning requests away"):                       # nothing was read yet: no figure rather than a wrong one
+        figures()
+    refuse[0], clock[0] = False, clock[0] + 21
+    assert figures() == 120
+    refuse[0], clock[0] = True, clock[0] + 901                                              # every price is old, and none can be read
+    assert figures() == 120 and "turning requests away" in server._desk["error"]
+    refuse[0], clock[0] = False, clock[0] + 21
+    live.newer["AAA.BK"] = {"2026-05-20": 13.0}
+    assert figures() == 130 and not server._desk["error"]
+
+
+def test_the_histories_of_many_sold_tickers_are_read_more_than_eight_at_once(live, monkeypatch):
+    server, together = one_holding(live), threading.Barrier(12)
+    for i in range(24):
+        live.closes[f"S{i:02}.BK"] = {"2026-05-18": 10.0}
+        live.rows += [f"2026-05-18,S{i:02}.BK,Buy,1,10,0,THB,", f"2026-05-19,S{i:02}.BK,Sell,1,10,0,THB,"]
+    assert server.sync_sheet(True)["ok"]
+
+    def yahoo(path, params):
+        if path.endswith(".BK") and "S12.BK" <= path[-6:] <= "S23.BK":
+            together.wait(5)                                                # nobody goes on until twelve are here
+        return live.yahoo(path, params)
+    monkeypatch.setattr(server, "fetch", yahoo)
+    hist = server.load_desk(("SPY", "QQQ")).hist
+    assert all(hist[f"S{i:02}.BK"] for i in range(24))
 
 
 class Sessions:

@@ -1,6 +1,6 @@
 // The engine is plain JavaScript (engine.js). These are the types of what the page and the tests use of it.
 export type Bar = { t: number; o: number; h: number; l: number; c: number; v: number };
-export type Position = { ticker: string; symbol: string; qty: number; avg_cost: number; currency: string; brokers: string[]; gain: number | null };
+export type Position = { ticker: string; symbol: string; qty: number; avg_cost: number; currency: string; brokers: string[]; gain?: number | null };
 export type Quote = { price: number | null; pct: number | null; decimals: number };
 export type Style = { color: string; width: number; dash: string; fill: boolean; text: string; size: number };
 export type Drawing = { id: string; type: string; style: Style; pts: { t: number; p: number }[] };
@@ -28,8 +28,8 @@ export type State = {
   holdings: { positions: Position[]; warnings: string[]; latest_trade?: string; generated?: string }; unread: boolean;
 };
 export const state: State;
-/** `status`: what is said under the chart, `at`: when its bars were last read (0: there are none), `late`: they could not be read since then. `unsaved`: how often it had to be said that the drawings could not be saved, 0 while there is nothing to say. `view` follows when the view has been still for a moment. */
-export const ui: { status: string; at: number; late: boolean; msg: string; hover: number; panes: { y: number; h: number }[]; focusText: number; focusSearch: number; unsaved: number; view: View | null };
+/** `status`: what is said under the chart, `at`: when its bars were last read (0: there are none), `late`: they could not be read since then, `old`: they are those of the last time it was open, and newer ones are on their way. `unsaved`: how often it had to be said that the drawings could not be saved, 0 while there is nothing to say. `view` follows when the view has been still for a moment. */
+export const ui: { status: string; at: number; late: boolean; old: boolean; msg: string; hover: number; panes: { y: number; h: number }[]; focusText: number; focusSearch: number; unsaved: number; view: View | null };
 export const INDICATORS: Record<string, Indicator>;
 export const INTERVALS: [string, string][];
 export const TOOLS: Record<string, { n: number; name: string; fill?: boolean; text?: boolean }>;
@@ -48,6 +48,8 @@ export function getFrame(): number;
 export function legend(): Legend | null;
 /** These two do nothing when it is already shown, or when no chart runs. A symbol can bring its interval, so that one chart is read and not two. */
 export function setSymbol(symbol: string, interval?: string): void;
+/** Reads the chart of a symbol that is likely to be opened next, so that it is there at once. */
+export function expectSymbol(symbol: string): void;
 export function setIntervalId(id: string): void;
 export function reload(): void;
 export function setType(type: string): void;

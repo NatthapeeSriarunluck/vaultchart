@@ -135,12 +135,12 @@ def start_vite():
 
 def start_server(port):
     """Start the Vaultchart server in this process. Returns the server, or None if the port is taken."""
-    from .__main__ import Handler, Server, sync_sheet
+    from .__main__ import Handler, Server, sync_beside_prices
     try:
         server = Server(("127.0.0.1", port), Handler)
     except OSError:
         return None
-    threading.Thread(target=sync_sheet, daemon=True).start()
+    threading.Thread(target=sync_beside_prices, daemon=True).start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

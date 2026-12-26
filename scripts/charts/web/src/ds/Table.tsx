@@ -1,6 +1,6 @@
 // The table of a page (docs/vaultchart/spec.md, 7.5): one or two lines in a cell, each of which can be sorted by, a heading that stays in sight, and a line of totals.
 // On a phone a table of more than four columns is a list of cards, with its order chosen over it.
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { arrange } from '../arrange';
 import type { Figure as Value } from '../data/api';
 import type { At } from '../figures/Fig';
@@ -30,16 +30,21 @@ const first = <R,>(c: Col<R>, l: Line<R>) => l.first ?? (c.text ? 1 : -1);
 
 /** `name` says what the table is. `order`: the order the address has, and how to change it; `usual` when it has none that fits these columns ("-value" is value, largest first).
  *  `page`: how many rows stand on it at once; the order is of all of them. `opens`: whether a click on the row opens a holding, or which one when there may be very many rows: J and K then find it also where its row is not on the page. */
-export function Table<R>({ name, cols, rows, rowKey, order: given, usual, page = Infinity, foot, main, opens }: { name: string; cols: Col<R>[]; rows: R[]; rowKey: (r: R) => string; order?: Order; usual: string; page?: number; foot?: string; main?: boolean; opens?: (r: R) => boolean | string }) {
+export function Table<R>(props: { name: string; cols: Col<R>[]; rows: R[]; rowKey: (r: R) => string; order?: Order; usual: string; page?: number; foot?: string; main?: boolean; opens?: (r: R) => boolean | string }) {
+  const { name, cols, rows, rowKey, order: given, usual, page = Infinity, foot, main, opens } = props;
   const own = useState(''), [asked, choose] = given ?? own, body = useRef<HTMLTableSectionElement>(null);
   const lines = cols.flatMap(c => [c.top, c.under].flatMap(l => l && sorts(l) ? [{ c, l }] : [])), order = lines.some(({ l }) => l.k === said(asked)[0]) ? asked : usual, [k, way] = said(order);
   const sorted = arrange(rows, sorts(lines.find(({ l }) => l.k === k)?.l), way), turn = [order, rows.length].join(), [at, setAt] = useState({ turn, from: 0 }), from = at.turn === turn ? at.from : 0;
-  const shown = sorted.slice(from, from + page), cards = cols.length > CARDS, { many, runs, keep } = useInView(body, shown.map(rowKey)), width = cols.every(c => c.wide) ? cols.reduce((sum, c) => sum + c.wide!, 0) : 0;
+  const shown = sorted.slice(from, from + page), cards = cols.length > CARDS, width = cols.every(c => c.wide) ? cols.reduce((sum, c) => sum + c.wide!, 0) : 0, { many, parts, runs, widths, keep } = useInView(body, shown.map(rowKey), `${turn},${from}`, width > 0, cards ? { name, high: 60 + 27 * cols.length } : undefined);
   const sort = (c: Col<R>, l: Line<R>) => { const to = l.k === k ? -way : first(c, l); choose((to < 0 ? '-' : '') + l.k); };
   useSlide(body, order, shown.length <= FEW);
-  const row = (r: R, i: number) => { const key = rowKey(r); return (
+  const fixed = many && width > 0 ? cols.map(c => c.wide!) : widths?.length === cols.length ? widths : undefined, most = fixed ? fixed.reduce((sum, w) => sum + w, 0) : width;
+  // A row is drawn once while only which of them are on the page changes. When what holds the table draws again, `props` is another object and so is every row: a cell may read more than its row, as whether amounts are hidden.
+  const made = useMemo(() => new Map<R, ReactElement>(), [props, turn, from, many]);
+  const row = (r: R, i: number) => { if (!made.has(r)) made.set(r, draw(r, i, rowKey(r))); return made.get(r)!; };
+  const draw = (r: R, i: number, key: string) =>
     <tr key={key} data-key={key} aria-rowindex={many ? i + 2 : undefined} className={cx('group/row border-b border-line hover:bg-raised', opens?.(r) && 'cursor-pointer', cards && CARD)}>
-      {cols.map((c, i) => <Cell key={c.top.k} c={c} first={!i} cards={cards}>{c.draw ? drawn(c, r, key) : <FigureCell top={figure(c.top, r, key)} under={c.under && figure(c.under, r, key)} />}</Cell>)}</tr>); };
+      {cols.map((c, i) => <Cell key={c.top.k} c={c} first={!i} cards={cards}>{c.draw ? drawn(c, r, key) : <FigureCell top={figure(c.top, r, key)} under={c.under && figure(c.under, r, key)} />}</Cell>)}</tr>;
   /** In the place of rows that are not in view. It says which holdings they are of (app/shortcuts.ts). */
   const gap = ({ from, to, gap }: Run) => <tr key={`gap${from}`} aria-hidden="true" data-holdings={[...new Set(shown.slice(from, to).map(r => opens?.(r)).filter(name => typeof name === 'string' && name))].join(' ')} style={{ height: gap }} className="max-md:block"><td colSpan={cols.length} className="p-0" /></tr>;
   return <div>
@@ -48,14 +53,14 @@ export function Table<R>({ name, cols, rows, rowKey, order: given, usual, page =
         {lines.map(({ c, l }) => <option key={l.k} value={l.k}>{l === c.under && !l.label.includes(c.top.label) ? `${c.top.label}: ${l.label}` : l.label}</option>)}</select></label>
       <Btn aria-label="Turn the order round" className="min-w-11" onClick={() => choose((way > 0 ? '-' : '') + k)}><span aria-hidden="true">{way > 0 ? '▲' : '▼'}</span></Btn></div>}
     <Strip name={name} tall data-main={main}>
-      <table aria-label={name} aria-rowcount={many ? shown.length + 1 + (foot ? 1 : 0) : undefined} style={width ? { '--wide': `${width}px` } as CSSProperties : undefined} className={cx('w-full border-collapse text-table', cards && 'max-md:block', many && width > 0 && (cards ? 'md:min-w-(--wide) md:table-fixed' : 'table-fixed'))}>
-        {width > 0 && <colgroup className={cx(cards && 'max-md:hidden')}>{cols.map(c => <col key={c.top.k} style={{ width: c.wide }} />)}</colgroup>}
+      <table aria-label={name} aria-rowcount={many ? shown.length + 1 + (foot ? 1 : 0) : undefined} style={width ? { '--wide': `${most}px` } as CSSProperties : undefined} className={cx('w-full border-collapse text-table', cards && 'max-md:block', fixed && (cards ? 'md:min-w-(--wide) md:table-fixed' : 'table-fixed'))}>
+        {width > 0 && <colgroup className={cx(cards && 'max-md:hidden')}>{cols.map((c, i) => <col key={c.top.k} style={{ width: fixed?.[i] ?? c.wide }} />)}</colgroup>}
         <thead className={cx(cards && 'max-md:hidden')}><tr>{cols.map((c, i) => { const by = [c.top, c.under].find(l => l?.k === k); return <th key={c.top.k} scope="col" aria-sort={!sorts(c.top) && !sorts(c.under) ? undefined : !by ? 'none' : way > 0 ? 'ascending' : 'descending'}
           className={cx('sticky top-(--bar,64px) z-2 border-b border-line whitespace-nowrap bg-bg px-2.5 py-1.5 align-bottom text-[12px] font-medium text-dim first:pl-0 last:pr-0 group-data-[tight]/strip:top-0 max-md:top-13', c.text ? 'text-left' : 'text-right', !i && cx('group-data-[tight]/strip:left-0 group-data-[tight]/strip:z-3', PASSED))}>
           {[c.top, c.under].flatMap((l, n) => l ? [<span key={l.k} className={cx('inline-flex items-baseline whitespace-nowrap', c.under && 'block')}>
             {n > 0 && <span className="mx-1">/</span>}{!sorts(l) ? <span className="py-0.5">{l.label}</span> : <button type="button" onClick={() => sort(c, l)} className={cx('min-h-6 rounded-control font-medium hover:text-ink', l === by && 'text-ink')}>
               {l.label}{l === by && <><span aria-hidden="true"> {way > 0 ? '▲' : '▼'}</span>{c.under && <span className="sr-only">, sorted</span>}</>}</button>}</span>] : [])}</th>; })}</tr></thead>
-        <tbody ref={body} {...(many && { onFocus: e => keep(e.target), onPointerDown: e => keep(e.target) })} className={cx(cards && 'max-md:block')}>{runs.flatMap(run => run.gap === undefined ? shown.slice(run.from, run.to).map((r, i) => row(r, run.from + i)) : [gap(run)])}</tbody>
+        <tbody ref={body} {...((many || parts) && { onFocus: e => keep(e.target), onPointerDown: e => keep(e.target) })} className={cx(cards && 'max-md:block')}>{runs.flatMap(run => run.gap === undefined ? shown.slice(run.from, run.to).map((r, i) => row(r, run.from + i)) : [gap(run)])}</tbody>
         {foot && <tfoot className={cx(cards && 'max-md:block')}><tr className={cx('font-medium', cards && cx(CARD, 'max-md:border-b-0'))}>{cols.map((c, i) => !i ? <Cell key={c.top.k} c={c} first cards={cards}><span className="text-ink">{foot}</span></Cell>
           : c.foot ? <Cell key={c.top.k} c={c} cards={cards}>{'is' in c.foot ? c.foot.is : <FigureCell top={total(c.top, c.foot[0])} under={c.under && c.foot[1] ? total(c.under, c.foot[1]) : undefined} />}</Cell> : <td key={c.top.k} className={cx(cards && 'max-md:hidden')} />)}</tr></tfoot>}
       </table>

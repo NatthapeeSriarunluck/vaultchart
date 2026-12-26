@@ -1,5 +1,5 @@
 // Transactions: every trade and movement of cash, newest first (docs/vaultchart/spec.md, 8.5). As the app worked them out, or beside the Sheet's own rows, so that a typing mistake can be seen.
-import { useState } from 'react';
+import { startTransition, useMemo, useState } from 'react';
 import { useChoice } from '../../app/place';
 import { TOTAL } from '../../app/routes';
 import { useHidden } from '../../app/settings';
@@ -7,12 +7,14 @@ import type { TradeRow, TradesAnswer } from '../../data/api';
 import { useScoped } from '../../data/scope';
 import { Btn, Seg } from '../../ds/Button';
 import { EmptyState } from '../../ds/EmptyState';
+import { Old } from '../../ds/Old';
 import { PAGE, Section } from '../../ds/Section';
 import { Skeleton } from '../../ds/Skeleton';
 import { Table } from '../../ds/Table';
 import { cx } from '../../ds/cx';
 import { Failed, Late } from '../late';
-import { Csv, type PageProps } from '../parts';
+import { Csv } from '../Csv';
+import type { PageProps } from '../parts';
 import { COLUMNS, beside, without } from './rows';
 import { finds, typedWords, wordsOf } from './typed';
 
@@ -20,27 +22,30 @@ const VIEWS = [['app', 'Worked out'], ['sheet', 'As in the Sheet']] as const, AT
 const FIELD = 'h-8 w-44 rounded-control border border-line bg-bg px-2.5 text-[13px] text-ink placeholder:text-dim md:ml-auto max-md:h-11 max-md:w-full max-md:text-[16px]';
 
 export function Transactions(_: PageProps) {
-  const { data: T, error, at } = useScoped('/api/trades');
+  const { data: T, error, at, saved } = useScoped('/api/trades');
   return <div className={PAGE}>
     {error && (T ? <div className="mb-6"><Late error={error} at={at} /></div> : <Failed error={error} />)}
-    {T ? T.rows.length || T.others.length ? <Rows T={T} /> : <EmptyState>Nothing is recorded yet. What you add to the Google Sheet shows here once it has been read.</EmptyState>
+    {T ? T.rows.length || T.others.length ? <Old at={saved ? at : 0} late={!!error}><Rows T={T} saved={saved} /></Old> : <EmptyState>Nothing is recorded yet. What you add to the Google Sheet shows here once it has been read.</EmptyState>
       : !error && <div aria-busy="true" className="grid gap-3"><Skeleton className="mb-3 h-7 w-48" />{Array.from({ length: 14 }, (_, i) => <Skeleton key={i} className="h-8 max-md:h-44" />)}</div>}
   </div>;
 }
 
-function Rows({ T }: { T: TradesAnswer }) {
-  const order = useChoice('sort'), [view, setView] = useChoice<'app' | 'sheet'>('view'), [hidden] = useHidden(), [find, setFind] = useState(''), sheet = view === 'sheet';
-  const rows = T.rows.filter(r => finds(wordsOf(r, sheet, hidden), find)), others = sheet ? T.others.filter(r => finds(`${typedWords(r, hidden)} ${r.check ? 'balance check' : 'left out'}`, find)) : [];
+function Rows({ T, saved }: { T: TradesAnswer; saved: boolean }) {
+  const order = useChoice('sort'), [view, setView] = useChoice<'app' | 'sheet'>('view'), [hidden] = useHidden(), [typing, setTyping] = useState(''), [find, setFind] = useState(''), sheet = view === 'sheet';
+  // A letter is in the field at once. The tables follow when there is time for it, and stay the same until then. Not useDeferredValue, which would wait for the rows of a long table that are still being added.
+  const type = (text: string) => { setTyping(text); startTransition(() => setFind(text)); }, rows = useMemo(() => T.rows.filter(r => finds(wordsOf(r, sheet, hidden), find)), [T, sheet, hidden, find]);
+  const table = useMemo(() => <Table key={view} main name="Transactions" cols={sheet ? beside(hidden) : COLUMNS} rows={rows} rowKey={r => r.id} order={order} usual="-date" opens={(r: TradeRow) => r.ticker} />, [rows, view, order[0], hidden]);      // eslint-disable-line react-hooks/exhaustive-deps
+  const others = sheet ? T.others.filter(r => finds(`${typedWords(r, hidden)} ${r.check ? 'balance check' : 'left out'}`, find)) : [];
   const unused = [...others.filter(r => !r.check), ...others.filter(r => r.check)];
-  return <Section title="Transactions" scope={<span role="status">{rows.length < T.rows.length && `${rows.length} of `}{T.rows.length} {T.rows.length === 1 ? 'row' : 'rows'}</span>} control={<Csv name={`transactions-${T.as_of}.csv`} rows={() => file(T)} />}
+  return <Section title="Transactions" scope={<span role="status">{rows.length < T.rows.length && `${rows.length} of `}{T.rows.length} {T.rows.length === 1 ? 'row' : 'rows'}</span>} control={<Csv name={`transactions-${T.as_of}.csv`} rows={() => file(T)} off={saved} />}
     note={`Quantity, price and fee are as typed in the Sheet, before any split. ${sheet ? 'Amount is' : 'Amount and realized gain are'} in ${T.base}.`}>
     <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2">
       <Seg label="Rows" items={VIEWS} value={view} onChange={setView} />
-      <input data-filter type="text" value={find} onChange={e => setFind(e.target.value)} placeholder="Ticker, side, broker or date" aria-label="Search transactions" className={cx(FIELD, 'md:w-56')} />
+      <input data-filter type="text" value={typing} onChange={e => type(e.target.value)} placeholder="Ticker, side, broker or date" aria-label="Search transactions" className={cx(FIELD, 'md:w-56')} />
     </div>
-    {!rows.length && !unused.length ? <EmptyState action={<Btn onClick={() => setFind('')}>Show every transaction</Btn>}>No transaction is like that.</EmptyState> : <>
+    {!rows.length && !unused.length ? <EmptyState action={<Btn onClick={() => type('')}>Show every transaction</Btn>}>No transaction is like that.</EmptyState> : <>
       {sheet && <Unused T={T} rows={unused} hidden={hidden} searched={!!find} />}
-      {rows.length > 0 && <Table key={view} main name="Transactions" cols={sheet ? beside(hidden) : COLUMNS} rows={rows} rowKey={r => r.id} order={order} usual="-date" opens={(r: TradeRow) => r.ticker} />}</>}
+      {rows.length > 0 && table}</>}
   </Section>;
 }
 

@@ -20,9 +20,9 @@ export function Message() {
 /** The line under the chart: since when its prices are what they are, and where they come from. */
 export function Status() {
   useEngine();
-  const { status, at, late } = E.ui;
+  const { status, at, late, old } = E.ui;
   return <span className="min-w-0 flex-1 py-1 leading-4">
-    {late ? <span role="status" className="text-ink"><i aria-hidden="true" className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-due align-[.12em]" />Not updated since {moment(at)}</span> : at > 0 && `Live, updated ${moment(at)}`}{at > 0 && ' · '}{status}</span>;
+    {late || old ? <span role="status" className="text-ink"><i aria-hidden="true" className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-due align-[.12em]" />{old ? 'Not the latest, from' : 'Not updated since'} {moment(at)}</span> : at > 0 && `Live, updated ${moment(at)}`}{at > 0 && ' · '}{status}</span>;
 }
 
 /** `id`: what the chart is described by. In sight only beside the table. */

@@ -2,6 +2,7 @@
 import { Fragment, type CSSProperties, type ReactNode } from 'react';
 import { Link } from '../app/place';
 import type { Figure as Value } from '../data/api';
+import { SOON } from '../data/saved';
 import { useScope } from '../data/scope';
 import { Fig, say, type At } from '../figures/Fig';
 import { day, type Style } from '../figures/format';
@@ -11,7 +12,7 @@ import { Popover } from './Popover';
 import { Skeleton } from './Skeleton';
 
 type Shown = { id: string; v: Value | undefined; as: Style; toned?: boolean } & At;
-const reason = (v?: Value) => v?.value == null ? v?.withheld ?? v?.missing : undefined;
+const reason = (v?: Value) => v?.value == null && v?.missing !== SOON ? v?.withheld ?? v?.missing : undefined;
 /** What has to be said of a value beside what it covers: that it is old, and that it is an estimate. */
 const notes = (v?: Value): ReactNode[] => v?.value == null ? [] : [
   v.as_of && <span className="whitespace-nowrap"><i aria-hidden="true" className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-due align-[.12em]" />from {day(v.as_of)}</span>, v.estimate && 'est.'].filter(Boolean);

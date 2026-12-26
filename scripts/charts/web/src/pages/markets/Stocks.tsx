@@ -14,8 +14,8 @@ import { big, digits, num, signed, within } from '../holding/CompanyData';
 import type { Row, Watched } from './quotes';
 
 const VIEWS = [['simple', 'Simple'], ['full', 'All columns']] as const, WAITING = 8;
-/** `holding`: the holding that a row is about, in a list that is filled from the Sheet. `remove`: takes a symbol out of a list of the owner's own. */
-type Of = { chosen: string; onChoose: (symbol: string) => void; holding?: (symbol: string) => string | undefined; remove?: (symbol: string) => void };
+/** `near`: the mouse or the focus is on one, or on none any more. `holding`: the holding that a row is about, in a list that is filled from the Sheet. `remove`: takes a symbol out of a list of the owner's own. */
+type Of = { chosen: string; onChoose: (symbol: string) => void; near: (symbol?: string) => void; holding?: (symbol: string) => string | undefined; remove?: (symbol: string) => void };
 
 /** Without `rows` it is not known yet what is held. */
 export function Stocks({ rows, note, ...of }: { rows?: Row[]; note?: string } & Of) {
@@ -40,10 +40,10 @@ const Heads = ({ holding, remove, waiting }: Of & { waiting: boolean }) => <div 
   <span className="flex min-w-0 flex-1 items-end justify-end gap-3 px-2"><span className={PRICE}><span>Last</span><span className={DAY}>That day</span></span><span className={YEAR}>52-week range</span></span>
   {holding && <span className="invisible flex-none px-2 text-note">Holding</span>}{remove && <span className="w-7 flex-none max-md:w-11" />}</div>;
 
-function Line({ r, chosen, onChoose, holding, remove }: { r: Row } & Of) {
+function Line({ r, chosen, onChoose, near, holding, remove }: { r: Row } & Of) {
   const { symbol, q } = r, on = symbol === chosen, ticker = holding?.(symbol);
   return <li className={cx('flex items-center gap-1 border-b border-line', on ? 'bg-acc/10' : 'hover:bg-raised')}>
-    <button type="button" aria-pressed={on} onClick={() => onChoose(symbol)} className="flex h-14 min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-left -outline-offset-2!">
+    <button type="button" aria-pressed={on} onClick={() => onChoose(symbol)} onPointerEnter={() => near(symbol)} onPointerLeave={() => near()} onFocus={() => near(symbol)} onBlur={() => near()} className="flex h-14 min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-left -outline-offset-2!">
       <Logo symbol={symbol} size={28} />
       <span data-fig="F263" data-row={symbol} className="min-w-0 flex-1"><b className="block text-table font-semibold text-ink">{shortName(symbol)}</b><span className={cx('block truncate text-[12px]/4', on ? 'text-text' : 'text-dim')}>{named(r)}</span></span>
       {q && <><span className={PRICE}><span {...mark('F264', 'price', q.last, { row: symbol })} className="text-right text-table text-ink">{num(q.last, digits(q))}</span>

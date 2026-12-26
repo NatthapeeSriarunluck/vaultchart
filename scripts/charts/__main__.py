@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -35,6 +36,7 @@ from . import holdings as ledger_reader
 from . import levels as level_maths
 from . import outside
 from . import portfolio as engine
+from . import turns
 from . import webull as webull_check
 from .holdings import env, sheet_url, today
 from ..thesis import HERE as MEMOS, buy_models, load as load_memos
@@ -70,18 +72,31 @@ _sync = {"at": 0.0, "read": 0.0, "ok": None, "error": "", "trades": 0, "changed_
 _tab = {"listed": None, "warnings": [], "error": "", "at": 0.0}         # the last good reading of the Sheet's portfolios tab
 _sync_lock = threading.Lock()
 DESK_EVERY = 20                  # seconds before the data behind the portfolio answers is read again
-_desk = {"at": 0.0, "desk": None, "indexes": tuple(answers.INDEXES), "error": ""}       # error: why the last reading failed
+BESIDE = 360                     # the oldest main answer on screen, in seconds, that another answer may be as old as: the page reads that one again after five minutes, give or take
+NEWEST = {"/api/attention"}      # this never is: it says how things stand now. A main answer only is when it takes the place of another
+# at: when the last reading began; 0 when the Sheet was read after that. error: why it failed. The others are of the last one that worked, and change
+# all at once, as requests look at them without the lock. read: when it began; 0 after one that failed. sheet: the _sheet it was made from.
+_desk = {"at": 0.0, "read": 0.0, "sheet": None, "desk": None, "indexes": tuple(answers.INDEXES), "error": ""}
+_sheet = object()                # another one as soon as the Sheet has other trades or portfolios
 _desk_lock = threading.RLock()
+MOST_REMEMBERED, MOST_REMEMBERED_NAMES = 2000, 150      # characters and tickers of what a browser may say it saw last. Vercel refuses a header of 32 kB
 MOST_INDEXES = 6                 # benchmarks kept loaded; asking for more drops the oldest that the request does not name
 
 
-def sync_sheet(force=False):
-    """Re-read the trades Sheet and rebuild the local copy. Keeps the last good copy if the Sheet can't be read."""
+def sync_sheet(force=False, meanwhile=lambda: None):
+    """Re-read the trades Sheet and rebuild the local copy. Keeps the last good copy if the Sheet can't be read.
+    `meanwhile` is called once it is certain that the Sheet will be read."""
+    if force:
+        outside.ask_again()
+        for key in [key for key, (_, found) in list(_cache.items()) if not found]:       # what could not be read a moment ago is asked for again too
+            _cache.pop(key, None)
+    global _sheet
     with _sync_lock:
         if not force and outside.now() - _sync["at"] < SYNC_EVERY:
             return dict(_sync)
+        meanwhile()
         pool = ThreadPoolExecutor(1)
-        tab = pool.submit(sync_portfolios)          # the two tabs are read at the same time
+        listed, tab = _tab["listed"], pool.submit(sync_portfolios)          # the two tabs are read at the same time
         pool.shutdown(wait=False)
         try:
             req = urllib.request.Request(sheet_url(), headers={"User-Agent": "Mozilla/5.0"})
@@ -93,13 +108,72 @@ def sync_sheet(force=False):
             if not ledger:
                 raise ValueError("the Sheet returned no trades")
             if ledger_reader.save(data, ledger):
-                _sync["changed_at"] = outside.now()
+                _sync["changed_at"], _sheet = outside.now(), object()
             _sync.update(at=outside.now(), read=outside.now(), ok=True, error="", trades=len(ledger))
         except Exception as e:
             _sync.update(at=outside.now(), ok=False, error=str(e))
         tab.result()
+        if _tab["listed"] != listed:
+            _sheet = object()
         _desk["at"] = 0.0                           # the next answer is made from what was just read
         return dict(_sync)
+
+
+def sync_beside_prices(force=False, known=""):
+    """sync_sheet() for an answer that needs the prices as well: when the Sheet is read again, the prices of the tickers known so far are read at
+    the same time. A server that has just started knows none and goes by `known`, what the browser saw last (`remembered`). Both have ended when
+    this returns, so nothing is left running after an answer."""
+    ahead = threading.Thread(target=read_ahead, args=(_sync["changed_at"], remembered(known)), daemon=True)
+    try:
+        return sync_sheet(force, meanwhile=ahead.start)
+    finally:
+        if ahead.ident is not None:                 # it was started
+            ahead.join()
+
+
+def remembered(text):
+    """Trades that name the same tickers as a page the browser still has, `first day;held,held;sold,sold` (X-Known in client.ts), so that a server
+    without any trades can begin with their prices. Anyone may write anything there: these trades only ever say which prices to read ahead, and no
+    figure is made from them. None when there is nothing to go by, or when the server has trades of its own."""
+    if not text or len(text) > MOST_REMEMBERED or TRADES.exists():
+        return None
+    first, *lists = text.split(";")
+    if len(lists) != 2 or not ledger_reader.is_day(first) or not "1970" < first <= today().isoformat():
+        return None
+    held, sold = (names.split(",") if names else [] for names in lists)
+    held, sold = held[:MOST_REMEMBERED_NAMES], sold[:max(0, MOST_REMEMBERED_NAMES - len(held))]
+    if not held + sold or not all(SYMBOL.match(t) for t in held + sold):
+        return None
+    row = lambda ticker, action: {"date": today().isoformat(), "ticker": ticker, "action": action, "qty": 1.0, "price": 0.0, "fee": 0.0, "currency": "USD", "broker": "", "time": ""}
+    return [{**row("", "BALANCE"), "date": first}, *(row(t, "BUY") for t in held + sold), *(row(t, "SELL") for t in sold)]
+
+
+def of_use(known):
+    """Whether the trades now read from the Sheet need the prices that are read for `known`: the same tickers, or more, from the same day."""
+    trades, names = json.loads(TRADES.read_text(encoding="utf-8"))["trades"], lambda rows: {t["ticker"] for t in rows if t["action"] in ("BUY", "SELL")}
+    return first_day(trades) == first_day(known) and names(known) <= names(trades)
+
+
+def read_ahead(changed_at, known=None):
+    """Leaves in the cache what load_desk() will ask for next. No figure is made from it here. It asks for nothing more once the Sheet turns out
+    to have other trades than at `changed_at`, as those may need other prices (going by `known`: once they do), nor once a site has kept it waiting
+    for so long that what it read first is about to expire."""
+    began, useful = time.monotonic(), lru_cache(None)(lambda: of_use(known))
+
+    def still():
+        if time.monotonic() - began >= DESK_EVERY / 2:
+            return False
+        if _sync["changed_at"] != changed_at:
+            return known is not None and useful()
+        return known is None or _sync["ok"] is not False            # without a Sheet and without trades there will be no answer to read for
+
+    with _desk_lock:                                # so nobody asks for the same prices meanwhile
+        if outside.now() - _desk["at"] < DESK_EVERY:
+            return                                  # they have just been read
+        try:
+            load_desk(_desk["indexes"], still, known)
+        except Exception:                           # no trades yet, Enough, or a fault that the real reading meets too and tells of
+            pass
 
 
 def sync_portfolios():
@@ -117,6 +191,7 @@ def sync_portfolios():
         _tab["error"] = f"The portfolios tab could not be read: {e}." + (" The names read before are still used." if _tab["listed"] is not None else "")
 
 
+@turns.none_when_refused
 def cached(key, ttl, fn):
     """fn(), kept for ttl seconds. Callers who miss while another is already asking take that answer, or its error."""
     with _asking_lock:
@@ -130,9 +205,7 @@ def cached(key, ttl, fn):
         return running.result()
     try:
         value = fn()
-        if len(_cache) > 600:                       # nothing is kept longer than a day, so older entries are dead weight
-            for old in [k for k, (at, _) in list(_cache.items()) if outside.now() - at > 86400]:
-                _cache.pop(old, None)
+        drop_expired()
         _cache[key] = (outside.now(), value)
         mine.set_result(value)
         return value
@@ -147,9 +220,21 @@ def cached(key, ttl, fn):
 def cached_or_soon_again(key, ttl, fn):
     """cached(), but a lookup that found nothing is kept for one minute only, so a passing fault does not last as long as an answer."""
     value = cached(key, ttl, fn)
-    if not value and outside.now() - _cache[key][0] < 1:         # just failed: let it expire in a minute
+    if not value and key in _cache and outside.now() - _cache[key][0] < 1:         # just failed: let it expire in a minute
         _cache[key] = (outside.now() - ttl + 60, value)
     return value
+
+
+BARS_KEPT = {"chart": 15, "bars": 900}      # the longest that cached() is asked to keep each kind of price bars, in seconds
+
+
+def drop_expired():
+    """Forget price bars as soon as they expire: a symbol's take megabytes, and only cached() reads them. The rest is small, and
+    sources() and others read it after it expired, so it stays for a day at least."""
+    now, longest = outside.now(), 86400 if len(_cache) > 600 else float("inf")
+    for key, (at, _) in list(_cache.items()):
+        if now - at > BARS_KEPT.get(key[0], longest):
+            _cache.pop(key, None)
 
 
 def fetch(path, params):
@@ -163,7 +248,23 @@ def fetch(path, params):
             msg = json.load(e)["chart"]["error"]["description"]
         except Exception:
             msg = f"Yahoo returned HTTP {e.code}"
-        raise LookupError(msg) from None
+        error = LookupError(msg)
+        error.code, wait = e.code, (e.headers or {}).get("Retry-After") or ""
+        error.wait = int(wait) if wait.isdecimal() else 0
+        raise error from None
+
+
+yahoo = turns.Turns(lambda: outside.now())
+
+
+def fetch_in_turn(path, params):
+    """fetch(), for what the portfolio figures are read from: it waits its turn, and raises turns.Refused when Yahoo turns it away."""
+    return yahoo.ask(lambda: fetch(path, params))
+
+
+def fetch_now(path, params):
+    """The same without waiting behind others, unless Yahoo turns it away: for a line that someone is looking at."""
+    return yahoo.ask_now(lambda: fetch(path, params))
 
 
 def fund_navs(ticker):
@@ -179,17 +280,27 @@ def fund_navs(ticker):
             navs = (json.load(resp).get("data") or {}).get("navs") or []
     except Exception as e:
         _nav_errors[ticker] = f"{type(e).__name__}: {e}"[:120]
+        if isinstance(e, outside.NoAnswer):
+            raise
         return []
     _nav_errors.pop(ticker, None) if navs else _nav_errors.update({ticker: "the fund is not listed"})
     return sorted((n["date"][:10], n["value"]) for n in navs if n.get("value"))
 
 
+_last_navs = {}                 # fund ticker -> its prices when they were last read
 _nav_errors = {}                # fund ticker -> why its last price lookup failed, shown on the page
 
 
 def navs_of(ticker):
-    """fund_navs, kept for half an hour."""
-    return cached_or_soon_again(("navs", ticker), 1800, lambda: fund_navs(ticker))
+    """fund_navs, kept for half an hour. When it cannot be read, the prices read before: a day's price does not change, and without
+    any the fund would be counted at what was paid for it. Data health says that the reading failed."""
+    try:
+        found = cached_or_soon_again(("navs", ticker), 1800, lambda: fund_navs(ticker))
+    except outside.NoAnswer:
+        found = []
+    if found:
+        _last_navs[ticker] = found
+    return found or _last_navs.get(ticker, [])
 
 
 def list_of(id):
@@ -262,6 +373,8 @@ def logo(symbol):
     try:
         with outside.open_url(req, timeout=20) as resp:
             return resp.read()
+    except outside.NoAnswer:                                # not kept: "no logo" is kept for a day
+        raise
     except Exception:
         return None
 
@@ -297,7 +410,7 @@ def regular_hours(meta):
     return [(x["start"], x["end"]) for day in days for x in (day if isinstance(day, list) else [day]) if isinstance(x, dict) and "start" in x]
 
 
-def ext_quote(symbol):
+def ext_quote(symbol, ask=fetch_in_turn):
     """The latest pre-market or after-hours price, with its change from the regular-session price.
 
     None during the regular session, and for anything with no extended trading (funds, most non-US listings).
@@ -305,7 +418,9 @@ def ext_quote(symbol):
     if symbol.endswith(FUND):
         return None
     try:
-        res = fetch(chart_path(symbol), {"interval": "1m", "range": "1d", "includePrePost": "true"})["chart"]["result"][0]
+        res = ask(chart_path(symbol), {"interval": "1m", "range": "1d", "includePrePost": "true"})["chart"]["result"][0]
+    except turns.Refused:
+        raise
     except Exception:
         _periods.pop(symbol, None)
         return None
@@ -343,10 +458,10 @@ def ext_keeps(periods, at, value):
     return min([600, *((edge - at) % 86400 or 86400 for w in windows if w["end"] > w["start"] for edge in (w["start"], w["end"]))])
 
 
-def ext_now(symbol):
+def ext_now(symbol, ask=fetch_in_turn):
     """ext_quote(), shared by every caller for as long as ext_keeps() says."""
     hit = _cache.get(("ext", symbol))
-    return cached(("ext", symbol), ext_keeps(_periods.get(symbol), *hit) if hit else 0, lambda: ext_quote(symbol))
+    return cached(("ext", symbol), ext_keeps(_periods.get(symbol), *hit) if hit else 0, lambda: ext_quote(symbol, ask))
 
 
 def period_changes(days, last):
@@ -370,7 +485,7 @@ def watch_row(symbol):
         return {"symbol": symbol, "year_low": min(year), "year_high": max(year), "changes": period_changes(navs, navs[-1][1]), "name": "Mutual fund", "currency": "THB", "decimals": 4, "last": navs[-1][1], "prev": navs[-2][1],
                 "open": None, "high": None, "low": None, "volume": None, "avg_volume": None, "spark": [v for _, v in navs[-30:]], "ext": None}
     with ThreadPoolExecutor(1) as pool:                        # the price outside regular hours is asked for while the history is read
-        ahead = pool.submit(ext_now, symbol)
+        ahead = pool.submit(ext_now, symbol, fetch_now)
         try:
             res = fetch(chart_path(symbol), {"interval": "1d", "range": "2y"})["chart"]["result"][0]
         except Exception:
@@ -447,7 +562,10 @@ def close_before(meta, stamps, closes):
 
 def five_days(symbol):
     """The last five daily bars. Never kept: quote() and last_close() ask for the same, so those who ask at once share one request."""
-    return cached(("5d", symbol), 0, lambda: fetch(chart_path(symbol), {"range": "5d", "interval": "1d"})["chart"]["result"][0])
+    got = cached(("5d", symbol), 0, lambda: fetch_in_turn(chart_path(symbol), {"range": "5d", "interval": "1d"})["chart"]["result"][0])
+    if got is None:                                 # cached() gives that for what was refused; the callers have to know
+        raise turns.Refused
+    return got
 
 
 def quote(symbol):
@@ -464,6 +582,8 @@ def quote(symbol):
             known = [c for _, c in zip(stamps, closes) if c is not None]
             price, prev = known[-1], known[-2] if len(known) > 1 else None
         return moved({"price": price, "prev": prev, "decimals": meta.get("priceHint", 2), "currency": meta.get("currency") or ""})
+    except turns.Refused:
+        raise
     except Exception:
         return None
 
@@ -487,7 +607,9 @@ def watched(row):
 def daily(symbol, params):
     """Daily closes keyed by exchange-local date, plus split and dividend events. None if Yahoo has nothing."""
     try:
-        res = fetch(chart_path(symbol), {"interval": "1d", "events": "div,splits", **params})["chart"]["result"][0]
+        res = fetch_in_turn(chart_path(symbol), {"interval": "1d", "events": "div,splits", **params})["chart"]["result"][0]
+    except (outside.NoAnswer, turns.Refused):                                # then there is no desk: a total without them would be wrong, and so would the shares, as splits come with the prices
+        raise
     except Exception:
         return None
     meta, events = res["meta"], res.get("events") or {}
@@ -516,39 +638,67 @@ def index_names(text):
     return tuple(asked) or tuple(answers.INDEXES)
 
 
-def desk(indexes=()):
+def agrees(beside, indexes=()):
+    """The Desk of the last reading, if it will do for an answer that is shown next to a main answer that came `beside` seconds ago, or takes its place
+    in another currency. That one was made from it too: a newer one would keep the page waiting for prices that differ from those on screen.
+    So it is while a newer one is being read; once that is there, the page asks again. None when it will not do."""
+    if beside <= 0:
+        return None
+    last = dict(_desk)                              # as it is at one moment
+    fits = outside.now() - last["read"] < DESK_EVERY + min(beside, BESIDE) and last["sheet"] is _sheet and all(t in last["indexes"] for t in indexes)
+    return last["desk"] if fits else None
+
+
+def desk(indexes=(), beside=0.0):
     """The data behind every portfolio answer. It is read again after 20 seconds; while none of it has changed the same Desk
-    comes back, with every answer already worked out for it. When a reading fails the last good one stays, and Data health says so."""
+    comes back, with every answer already worked out for it. When a reading fails the last good one stays, and Data health says so.
+    A benchmark that is not loaded yet joins the last reading, while that will do, instead of having all of it read again.
+    `beside`: see agrees()."""
+    there = agrees(beside, indexes)
+    if there is not None:
+        return there
     with _desk_lock:
         new, wanted = [t for t in indexes if t not in _desk["indexes"]], _desk["indexes"]
         if new:
             usual = tuple(answers.INDEXES)
             others = [t for t in wanted if t not in usual and t not in indexes]
             wanted = usual + tuple([*others, *(t for t in indexes if t not in usual)][-(MOST_INDEXES - len(usual)):])
+        there = agrees(beside)                      # another request may have had it read while this one waited
+        if there is None and _desk["at"] == _desk.get("read") and outside.now() - _desk["at"] < DESK_EVERY:
+            there = _desk["desk"]                   # new enough for any answer
+        if there is not None and not new:
+            return there
+        if there is not None:
+            try:
+                found = with_indexes(there, _desk["indexes"], wanted)
+            except Exception:
+                pass                                # then everything is read, which also says what went wrong
+            else:
+                _desk.update(desk=found, indexes=wanted)       # as old as it was: "at" and "read" stay
+                return found
         if new or _desk["desk"] is None or outside.now() - _desk["at"] >= DESK_EVERY:
-            _desk["at"] = outside.now()             # set before reading: a Sheet read meanwhile puts it back to 0, and that must stand
-            kept = _desk["desk"]
+            _desk["at"] = began = outside.now()     # set before reading: a Sheet read meanwhile puts it back to 0, and that must stand
+            kept, sheet = _desk["desk"], _sheet
             try:
                 fresh = load_desk(wanted)
             except Exception as e:
                 if kept is None:
                     _desk["at"] = 0.0               # so the next request tries again
                     raise
-                _desk["error"] = str(e)
+                _desk.update(read=0.0, error=str(e))
                 return kept
-            _desk.update(indexes=wanted, error="")
             if kept is not None and fresh == kept:
                 kept.sheet, kept.health = fresh.sheet, fresh.health
-            else:
-                _desk["desk"] = fresh
+                fresh = kept
+            _desk.update(desk=fresh, indexes=wanted, read=began, sheet=sheet, error="")
         return _desk["desk"]
 
 
 class NoRate(LookupError):
-    """There is no exchange rate. `desk` has everything else, with a dollar at one baht: only good for what is not converted."""
+    """There is no exchange rate, or Yahoo was not asked for every price. `desk` has everything else, with a dollar at one baht: only good for what is not converted."""
 
-    def __init__(self, desk):
-        super().__init__("Could not load the USD/THB exchange rate from Yahoo Finance.")
+    def __init__(self, desk, why="Could not load the USD/THB exchange rate from Yahoo Finance."):
+        super().__init__(why)
         self.desk = desk
 
 
@@ -565,24 +715,145 @@ def desk_in_own_currency():
         return e.desk
 
 
-def load_desk(indexes):
-    """One reading of everything the portfolio figures are made from: the ledger, prices, portfolio names and valuation models."""
-    if not TRADES.exists():
-        raise NoTrades
-    ledger = json.loads(TRADES.read_text(encoding="utf-8"))
-    # Webull's real cash, read from its API, joins the ledger as Balance rows: today's and every day logged before.
-    webull_rows, webull_live = cached(("webull_cash",), 300, lambda: webull_check.cash_rows(env("WEBULL_APP_KEY"), env("WEBULL_APP_SECRET"), today().isoformat()))
-    trades = ledger["trades"] + webull_rows
+class NoSplits(LookupError):
+    def __init__(self, symbol):
+        super().__init__(f"The splits of {symbol} could not be read, so your trades would stand at the wrong prices.")
+
+
+def first_day(trades):
+    """From when prices are read, in seconds since 1970."""
     # Of at least a year, however young the ledger is: the low and the high of a holding, and the income it is expected to bring, are of the last year.
-    start = min(int(time.mktime(time.strptime(min(t["date"] for t in trades), "%Y-%m-%d"))) - 10 * 86400, int(time.mktime(today().timetuple())) - 375 * 86400)
-    traded = sorted({t["ticker"] for t in trades if t["action"] in ("BUY", "SELL")})
+    return min(int(time.mktime(time.strptime(min(t["date"] for t in trades), "%Y-%m-%d"))) - 10 * 86400, int(time.mktime(today().timetuple())) - 375 * 86400)
+
+
+_reading = {}                   # symbol -> the lock of whoever reads its history
+
+
+def history_of(symbol, start, ttl=900):
+    """Its daily prices since `start`, with its splits and dividends, kept for 15 minutes, or `ttl` seconds. The chart page wants one beside the whole
+    portfolio, so whoever comes second waits for the first instead of asking Yahoo again."""
+    with _reading.setdefault(symbol, threading.Lock()):
+        return cached_or_soon_again(("hist", symbol, start), ttl, lambda: daily(symbol, {"period1": start, "period2": int(outside.now()) + 86400}))
+
+
+def traded_in(trades):
+    return sorted({t["ticker"] for t in trades if t["action"] in ("BUY", "SELL")})
+
+
+def prices_since(symbol, start, ttl=900):
+    if symbol.endswith(FUND):
+        navs = navs_of(symbol)
+        return {"currency": "THB", "closes": dict(navs), "splits": [], "divs": []} if navs else None
+    return history_of(symbol, start, ttl)
+
+
+def sold_out(symbol, start, trades):
+    """Whether its history of at most an hour ago says that nothing of it is held any more."""
+    at, hist = _cache.get(("hist", symbol, start), (0.0, None))
+    if not hist or outside.now() - at >= 3600:
+        return False
+    return engine.open_shares([t for t in trades if t["ticker"] == symbol], {symbol: hist}).get(symbol, 1) <= 1e-6
+
+
+def last_days(symbol, start):
+    """Its last five days, or None when the whole history was just read: that has these days already. Every baht figure depends on the rate, so that is always read."""
+    if symbol != "THB=X" and outside.now() - _cache.get(("hist", symbol, start), (0.0,))[0] < DESK_EVERY:
+        return None
+    return cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"}))
+
+
+def split_since(symbol, start, hist, fresh):
+    """The history read again when its last days tell of a split that it does not have: today's price is one after the split, and beside the shares of before
+    it the total would be wrong until the 15 minutes are over. Once a reading at most, should Yahoo list the split in one of the two only."""
+    at = _cache.get(("hist", symbol, start), (0.0,))[0]
+    if all(split in hist["splits"] for split in fresh["splits"]) or outside.now() - at < DESK_EVERY:
+        return hist
+    _cache.pop(("hist", symbol, start), None)
+    return history_of(symbol, start)
+
+
+def with_today(symbol, hist, spy, start, go_on=lambda: None):
+    """The same history with today's price in it, for what is held now, without reading all of it again. `spy` gives what
+    ext_now() says of SPY, which tells which US day is open. `go_on` is called between its two requests."""
+    if not hist or symbol.endswith(FUND):
+        return hist
+    fresh = last_days(symbol, start)
+    if fresh:
+        hist = split_since(symbol, start, hist, fresh)
+        if not hist:
+            return hist
+        hist = {**hist, "closes": {**hist["closes"], **fresh["closes"]}}
+    go_on()
+    # A US share's day starts with pre-market: that price opens the new day, and after-hours carries the day just closed.
+    if hist["currency"] == "USD" and hist["closes"]:
+        ext = spy() if symbol == "SPY" else ext_now(symbol)
+        last, us_day = max(hist["closes"]), (spy() or {}).get("day", "")       # the US day now open outside regular hours, if any
+        day = max(ext["day"] if ext else "", us_day)      # nothing traded in it yet: the day is open all the same, flat so far
+        if day >= last:
+            hist = {**hist, "closes": {**hist["closes"], day: ext["price"] if ext else hist["closes"][last]}, "session": ext["session"] if ext else None}
+    return hist
+
+
+def names_of(traded, indexes, hist, models):
+    names = {t: "Mutual fund" if t.endswith(FUND) else (models["stocks"].get(engine.underlying(t)) or {}).get("name")
+             or (hist.get(engine.underlying(t)) or hist.get(t) or {}).get("name", "") for t in (*traded, *indexes)}
+    return names | {engine.underlying(t): names[t] for t in traded if engine.underlying(t) not in names}
+
+
+def with_indexes(d, loaded, indexes):
+    """The Desk `d`, which has the benchmarks `loaded`, with `indexes` in their place. Only the prices of a new one are read, so every other figure stays what it was.
+    `d` itself does not change: another request may be at work with it."""
+    refused = yahoo.refused
+    traded, start = traded_in(d.trades), first_day(d.trades)
+    live = {"THB=X", *loaded, *(t for t, shares in engine.open_shares(d.trades, d.hist).items() if shares > 1e-6)}       # these have today's price
+    new = [t for t in indexes if t not in live]
+    with ThreadPoolExecutor(8) as pool:
+        if new:
+            pool.submit(ext_now, "SPY")
+        for t in (t for t in new if not t.endswith(FUND)):    # with_today() asks for these one after another, and then finds them here
+            if ("hist", t, start) in _cache:
+                pool.submit(last_days, t, start)
+            pool.submit(ext_now, t)
+        found = dict(zip(new, pool.map(lambda t: prices_since(t, start), new)))
+    hist = {t: h for t, h in d.hist.items() if t in traded or t in ("THB=X", *indexes)} | {t: with_today(t, h, lambda: ext_now("SPY"), start) for t, h in found.items()}
+    if yahoo.refused != refused:
+        raise turns.Refused
+    names = names_of(traded, indexes, hist, fair_values([])[1])
+    return replace(d, hist=hist, names=names, earnings=[{**e, "name": names.get(e["symbol"], "")} for e in d.earnings], kept={}, busy=threading.RLock())
+
+
+class Enough(Exception):
+    """Reading prices ahead is of no use any more."""
+
+
+def load_desk(indexes, still=None, known=None):
+    """One reading of everything the portfolio figures are made from: the ledger, prices, portfolio names and valuation models.
+    With `still` it only leaves the prices in the cache, for as long as still() says so. `known` then takes the place of the ledger."""
+    if known is None and not TRADES.exists():
+        raise NoTrades
+    refused = yahoo.refused
+    ledger = {"trades": known} if known is not None else json.loads(TRADES.read_text(encoding="utf-8"))
+    # Webull's real cash, read from its API, joins the ledger as Balance rows: today's and every day logged before.
+    # That is several requests one after another, so they run beside the prices. Which prices to read does not depend on today's: a Balance row
+    # has no ticker, and today is never the day that the history starts from.
+    webull_cash = lambda: cached(("webull_cash",), 300, lambda: webull_check.cash_rows(env("WEBULL_APP_KEY"), env("WEBULL_APP_SECRET"), today().isoformat()))
+    trades = ledger["trades"] + webull_check.logged_rows()
+    start = first_day(trades)
+    traded = traded_in(trades)
+
+    def go_on():
+        if still and not still():
+            raise Enough
 
     late = set()                                              # whose history could not be read this time
 
     def history(symbol):
         """Its prices, splits and dividends, or those read before when they cannot be read now: without its splits a holding has the wrong shares.
         A failed rate is not replaced here: desk() then keeps the whole last reading, and says so."""
-        found = read_history(symbol)
+        go_on()
+        # A ticker sold out keeps its history for an hour. Past the hour it stays 15 minutes: a failed reading is back-dated by that.
+        kept = symbol not in (*indexes, "THB=X") and sold_out(symbol, start, trades)
+        found = prices_since(symbol, start, 3600 if kept else 900)
         if found:
             _histories[symbol] = found
         elif symbol in _histories and symbol != "THB=X":
@@ -590,37 +861,12 @@ def load_desk(indexes):
             return _histories[symbol]
         return found
 
-    def read_history(symbol):
-        if symbol.endswith(FUND):
-            navs = navs_of(symbol)
-            return {"currency": "THB", "closes": dict(navs), "splits": [], "divs": []} if navs else None
-        key, ttl = ("hist", symbol, start), 900
-        hit = _cache.get(key)
-        # A ticker sold out keeps its history for an hour. Past the hour ttl stays 900: a failed reading is back-dated by it.
-        if hit and hit[1] and outside.now() - hit[0] < 3600 and symbol not in (*indexes, "THB=X"):
-            own = [t for t in trades if t["ticker"] == symbol]
-            if engine.open_shares(own, {symbol: hit[1]}).get(symbol, 1) <= 1e-6:
-                ttl = 3600
-        return cached_or_soon_again(key, ttl, lambda: daily(symbol, {"period1": start, "period2": int(outside.now()) + 86400}))
-
     def newest(symbol, hist):
-        """The same history with today's price in it, for what is held now, without reading all of it again."""
-        if not hist or symbol.endswith(FUND):
-            return hist
-        read_at = _cache.get(("hist", symbol, start), (0,))[0]     # a whole history just read has these days already
-        fresh = cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"})) if symbol == "THB=X" or outside.now() - read_at >= DESK_EVERY else None
-        if fresh:
-            hist = {**hist, "closes": {**hist["closes"], **fresh["closes"]}}
-        # A US share's day starts with pre-market: that price opens the new day, and after-hours carries the day just closed.
-        if hist["currency"] == "USD" and hist["closes"]:
-            ext = spy.result() if symbol == "SPY" else ext_now(symbol)
-            last, us_day = max(hist["closes"]), (spy.result() or {}).get("day", "")       # the US day now open outside regular hours, if any
-            day = max(ext["day"] if ext else "", us_day)      # nothing traded in it yet: the day is open all the same, flat so far
-            if day >= last:
-                hist = {**hist, "closes": {**hist["closes"], day: ext["price"] if ext else hist["closes"][last]}, "session": ext["session"] if ext else None}
-        return hist
+        go_on()
+        return with_today(symbol, hist, spy.result, start, go_on)
 
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(1) as apart, ThreadPoolExecutor(16) as pool:            # turns.py says how many of these ask Yahoo at once
+        webull = apart.submit(webull_cash)
         spy = pool.submit(ext_now, "SPY")       # queued before all that waits for it, so it cannot deadlock
         symbols = [*traded, "THB=X", *indexes]
         hist = dict(zip(symbols, pool.map(history, symbols)))
@@ -631,15 +877,17 @@ def load_desk(indexes):
         written = pool.submit(memo_source, held)
         due = pool.submit(lambda: earnings_of(tuple(companies)))
         hist.update(zip(live, pool.map(lambda s: newest(s, hist[s]), live)))
+    if still:
+        return None
+    webull_rows, webull_live = webull.result()
+    trades = ledger["trades"] + webull_rows
     no_rate = not hist.get("THB=X")
     if no_rate:
         hist["THB=X"] = {"currency": "THB", "closes": {min(t["date"] for t in trades): 1.0}, "splits": [], "divs": []}
     owned = sorted({t["ticker"] for t in trades if t["action"] == "BUY"})        # a sale of something never bought is no holding, so it makes no portfolio
     placed, order, not_assigned = portfolios.place(owned, hist, _tab["listed"])
     fair, models = valued.result()
-    names = {t: "Mutual fund" if t.endswith(FUND) else (models["stocks"].get(engine.underlying(t)) or {}).get("name")
-             or (hist.get(engine.underlying(t)) or hist.get(t) or {}).get("name", "") for t in (*traded, *indexes)}
-    names |= {engine.underlying(t): names[t] for t in traded if engine.underlying(t) not in names}
+    names = names_of(traded, indexes, hist, models)
     made = answers.Desk(
         trades=trades, hist=hist, today=today().isoformat(), placed=placed, order=order, names=names, fair=fair, fair_as_of=models.get("as_of"),
         earnings=[{**e, "name": names.get(e["symbol"], "")} for e in due.result() if e["date"] >= in_new_york().isoformat()],      # the list may be hours old
@@ -647,6 +895,8 @@ def load_desk(indexes):
         unused=ledger.get("unused", []),
         sheet={"ok": _sync["ok"], "at": _sync["read"], "error": _sync["error"], "latest_trade": ledger["latest_trade"], "read_on": ledger["generated"]},
         health={"skipped": ledger.get("skipped", []), "tab": dict(_tab), "not_assigned": [t for t in not_assigned if t in held], "late": sorted(late & set(held)), "webull": {"live": webull_live, "days": len({t["date"] for t in webull_rows})}, "memos": written.result()})
+    if yahoo.refused != refused:                    # a total without those prices would be wrong, so the last good one stays
+        raise NoRate(made, str(turns.Refused()))
     if no_rate:
         raise NoRate(made)
     return made
@@ -671,6 +921,8 @@ def last_close(code):
     """(price, date) of a company's own share when its last session ended, or None. Unlike quote(), it does not move while the market is open."""
     try:
         return memos.completed(five_days(code), outside.now())
+    except turns.Refused:
+        raise
     except Exception:
         return None
 
@@ -703,7 +955,7 @@ def memo_source(held):
 
 def view_of(q, indexes=()):
     """The View a request asks for with base, basis and p."""
-    d, name = desk(indexes), q.get("p") or portfolios.TOTAL
+    d, name = desk(indexes, number(q, "beside", 0.0)), q.get("p") or portfolios.TOTAL
     if name != portfolios.TOTAL and name not in d.order:
         raise LookupError(f"There is no portfolio called {name[:40]}.")
     return d.view("USD" if q.get("base") == "USD" else "THB", "fifo" if q.get("basis") == "fifo" else "average", name)
@@ -748,7 +1000,7 @@ def portfolio_route(path, q):
     if path == "/api/plan/goal":
         return plan.goal(view_of(q), number(q, "monthly", 0.0), number(q, "rate", 0.0), number(q, "years", 0.0))
     if path in ("/api/memos", "/api/attention"):
-        return memos.answer(path, desk(), _desk["error"])
+        return memos.answer(path, desk(beside=number(q, "beside", 0.0)), _desk["error"])
     if path == "/api/look":
         v = view_of(q)
         held = [h.ticker for h in v.open if engine.kind_of(h.ticker, v.desk.hist.get(h.ticker)) in FUNDS]
@@ -763,19 +1015,22 @@ def portfolio_route(path, q):
     if path == "/api/year":
         return year.answer(view_of({**q, "p": portfolios.TOTAL}), q.get("y", ""))
     if path == "/api/journal":
-        return journal.answer(memos.found(desk()).source.journal)
+        return journal.answer(memos.found(desk(beside=number(q, "beside", 0.0))).source.journal)
     if path == "/api/health":
-        return health.answer(desk(), sources(), _desk["error"])
+        d = desk(beside=number(q, "beside", 0.0))
+        if [d.sheet[k] for k in ("at", "ok", "error")] != [_sync[k] for k in ("read", "ok", "error")] or d.health["tab"] != _tab:
+            d = desk()                              # the Sheet was read after that, or could not be: this page is where one looks for what is wrong with it
+        return health.answer(d, sources(d), _desk["error"])
     return None
 
 
 SERIES_KINDS = contract.SERIES_KINDS
 
 
-def sources():
-    """When each outside source was last read."""
+def sources(d):
+    """When each outside source was last read. `d`: the Desk that the rest of the answer is made from."""
     at = lambda *kinds: max((when for key, (when, value) in list(_cache.items()) if isinstance(key, tuple) and key[0] in kinds and value), default=None)
-    webull, memo = desk().health["webull"], memos.found(desk()).source
+    webull, memo = d.health["webull"], memos.found(d).source
     fund_errors = [f"{t.replace(FUND, '')}: {why}" for t, why in list(_nav_errors.items())]
     late_dates = [f"{symbol}: {why}" for symbol, why in sorted(_earnings_errors.items())]
     asked = any(key[0] == "earnings" for key in list(_cache) if isinstance(key, tuple))      # an answer without any date is an answer too
@@ -789,22 +1044,47 @@ def sources():
          "detail": "; ".join(list_errors) or ("" if at("list") else "Read when Allocation is opened.")},
         {"id": "webull", "name": "Webull, cash", "ok": webull["live"], "at": at("webull_cash") if webull["live"] else None, "detail": f"{webull['days']} days on record"},
         {"id": "earnings", "name": "Finnhub, earnings dates", "ok": asked and not late_dates if env("FINNHUB_API_KEY") else None, "at": None if late_dates else at("earnings"), "detail": "; ".join(late_dates) if env("FINNHUB_API_KEY") else "No key is set up."},
-        {"id": "memos", "name": "Memo file", "ok": memo.file is not None, "at": _desk["at"] or None if memo.file is not None else None, "detail": "" if memo.file is not None else f"{memo.reason[0].upper()}{memo.reason[1:]}."},
-        {"id": "models", "name": "Valuation models", "ok": bool(desk().fair_as_of), "at": None, "detail": f"as of {desk().fair_as_of}" if desk().fair_as_of else "They could not be read."}]
+        {"id": "memos", "name": "Memo file", "ok": memo.file is not None, "at": _desk["read"] or _desk["at"] or None if memo.file is not None else None, "detail": "" if memo.file is not None else f"{memo.reason[0].upper()}{memo.reason[1:]}."},
+        {"id": "models", "name": "Valuation models", "ok": bool(d.fair_as_of), "at": None, "detail": f"as of {d.fair_as_of}" if d.fair_as_of else "They could not be read."}]
+
+
+def open_in(d):
+    return sorted(d.view("THB", "average").open, key=lambda h: h.ticker)
+
+
+def at_cost(h):
+    return {"ticker": h.ticker, "symbol": h.ticker, "qty": h.shares, "avg_cost": h.cost_own / h.shares, "currency": h.currency,
+            "brokers": sorted(b for b in h.kept_at if b != "Not recorded")}
+
+
+def holdings_at_cost():
+    """holdings_list() without the gains and the warnings. Shares and costs take the ledger and the splits alone, so this does not wait for
+    the newest prices. When the splits of something held cannot be read there is no answer, as its cost would be wrong."""
+    if not TRADES.exists():
+        raise NoTrades
+    ledger = json.loads(TRADES.read_text(encoding="utf-8"))
+    trades = ledger["trades"]
+    start, split = first_day(trades), sorted({t["ticker"] for t in trades if t["action"] in ("BUY", "SELL") and not t["ticker"].endswith(FUND)})       # a fund has no splits
+    with ThreadPoolExecutor(8) as pool:
+        hist = dict(zip(split, pool.map(lambda symbol: history_of(symbol, start), split)))
+    for ticker, shares in engine.open_shares(trades, hist).items():
+        if shares > 1e-6 and ticker in hist and not hist[ticker]:
+            raise NoSplits(ticker)
+    hist["THB=X"] = {"currency": "THB", "closes": {min(t["date"] for t in trades): 1.0}, "splits": [], "divs": []}          # nothing here is converted
+    d = answers.Desk(trades=trades, hist=hist, today=today().isoformat(), placed={}, order=[])
+    return {"latest_trade": ledger["latest_trade"], "generated": ledger["generated"], "positions": [at_cost(h) for h in open_in(d)], "warnings": []}
 
 
 def holdings_list():
     """What is held now, for the chart page and the watchlist: shares after splits, the average cost in the holding's own currency, and the
     gain on it at the latest quote (None when the quote is in another currency)."""
     d = desk_in_own_currency()
-    v = d.view("THB", "average")
-    held = sorted(v.open, key=lambda h: h.ticker)
+    held = open_in(d)
     with ThreadPoolExecutor(8) as pool:
         quotes = dict(zip([h.ticker for h in held], pool.map(lambda h: cached(("quote", h.ticker), 10, lambda: quote(h.ticker)), held)))
     gain = lambda h, q: q["price"] / (h.cost_own / h.shares) - 1 if q and q["price"] is not None and q["currency"] == h.currency and h.cost_own > 0 else None
     return {"latest_trade": d.sheet["latest_trade"], "generated": d.sheet["read_on"],
-            "positions": [{"ticker": h.ticker, "symbol": h.ticker, "qty": h.shares, "avg_cost": h.cost_own / h.shares, "currency": h.currency,
-                           "gain": gain(h, quotes[h.ticker]), "brokers": sorted(b for b in h.kept_at if b != "Not recorded")} for h in held],
+            "positions": [{**at_cost(h), "gain": gain(h, quotes[h.ticker])} for h in held],
             "warnings": [line for item in health.answer(d, [], _desk["error"])["items"] if item["level"] == "problem" for line in item["lines"]]}
 
 
@@ -815,9 +1095,17 @@ def trades_of_today():
 
 
 def symbol_trades(symbol):
-    """Your buys and sells of one symbol, restated for every later split so they line up with the chart."""
-    return [{"date": t["date"], "action": t["action"], "qty": t["qty"], "price": t["price"], "currency": t["currency"]}
-            for t in trades_of_today() if t["ticker"] == symbol and t["action"] in ("BUY", "SELL")]
+    """Your buys and sells of one symbol, restated for every later split so they line up with the chart. This takes the ledger and the
+    splits of that symbol alone, so it does not wait for the rest of the portfolio."""
+    if not TRADES.exists():
+        raise NoTrades
+    trades = json.loads(TRADES.read_text(encoding="utf-8"))["trades"]
+    own, hist = [t for t in trades if t["ticker"] == symbol and t["action"] in ("BUY", "SELL")], {}
+    if own and not symbol.endswith(FUND):           # a fund has no splits
+        hist[symbol] = history_of(symbol, first_day(trades))
+        if not hist[symbol]:
+            raise NoSplits(symbol)
+    return [{"date": t["date"], "action": t["action"], "qty": t["qty"], "price": t["price"], "currency": t["currency"]} for t in engine.restated(own, hist)]
 
 
 def price_bars(symbol, interval):
@@ -949,8 +1237,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not (DIST / "index.html").exists():
                     return self.reply(503, b"The app has not been built yet. Run: npm install && npm run build in scripts/charts/web", "text/plain")
                 return self.reply(200, (DIST / "index.html").read_bytes(), "text/html; charset=utf-8")
-            if url.path in PORTFOLIO_ROUTES or url.path in ("/api/holdings", "/api/webull"):
+            q["beside"] = "" if url.path in NEWEST else self.headers.get("X-Beside", "")
+            beside = number(q, "beside", 0.0)
+            if agrees(beside) is not None:
+                pass                                                # what the figures on screen were made from will do
+            elif url.path == "/api/webull" or url.path == "/api/trades" and "symbol" in q or url.path == "/api/holdings" and q.get("gain") == "0":      # these need not wait for the price of everything else
                 sync_sheet()
+            elif url.path in PORTFOLIO_ROUTES or url.path == "/api/holdings":
+                sync_beside_prices(known=self.headers.get("X-Known", ""))
             if url.path == "/api/trades" and "symbol" in q:         # the marks on one symbol's chart
                 symbol = q["symbol"].upper()
                 return self.reply(200, symbol_trades(symbol) if SYMBOL.match(symbol) else [])
@@ -970,9 +1264,9 @@ class Handler(BaseHTTPRequestHandler):
                                               lambda: chart(symbol, interval, recent, ext)))
             if url.path in ("/api/ext", "/api/watch"):
                 symbols = [s for s in q.get("symbols", "").upper().split(",") if SYMBOL.match(s)][:60]
-                one = (ext_now if url.path == "/api/ext"
+                one = ((lambda s: ext_now(s, fetch_now)) if url.path == "/api/ext"
                        else (lambda s: watched(cached(("watch", s), 15, lambda: watch_row(s)))))
-                with ThreadPoolExecutor(8) as pool:
+                with ThreadPoolExecutor(12 if url.path == "/api/watch" and len(symbols) <= 12 else 8) as pool:       # 12: FIRST in web/src/pages/markets/quotes.ts
                     return self.reply(200, dict(zip(symbols, pool.map(one, symbols))))
             if url.path == "/api/details":
                 symbol = q.get("symbol", "").upper()
@@ -990,9 +1284,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(404, {"error": "No logo"}, cache="max-age=3600")
                 return self.reply(200, image, "image/png", cache="max-age=86400")
             if url.path == "/api/sync":
-                return self.reply(200, sync_sheet(force=True))
+                return self.reply(200, sync_beside_prices(force=True))       # Refresh: the page asks for its figures next
             if url.path == "/api/webull":              # short wait: the first approval is done from the command line
                 return self.reply(200, cached(("webull",), 60, lambda: webull_check.check(env("WEBULL_APP_KEY"), env("WEBULL_APP_SECRET"), trades_of_today, wait=5)))
+            if url.path == "/api/holdings" and q.get("gain") == "0":
+                return self.reply(200, holdings_at_cost())
             if url.path == "/api/holdings":
                 return self.reply(200, holdings_list() if TRADES.exists() else {"positions": [], "warnings": []})
             if url.path == "/api/quotes":
@@ -1009,7 +1305,7 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, IndexError) as e:             # these are LookupErrors too, but they mean a bug, not "nothing found"
             traceback.print_exc()
             self.reply(500, {"error": f"Vaultchart hit a bug ({type(e).__name__}: {e}). The details are in the server's terminal."})
-        except (NoRate, NoTrades) as e:                  # it is there, and may be read a moment later
+        except (NoRate, NoTrades, NoSplits, turns.Refused) as e:        # it is there, and may be read a moment later
             self.reply(503, {"error": str(e)})
         except LookupError as e:
             self.reply(404, {"error": str(e)})
@@ -1029,7 +1325,7 @@ class Server(ThreadingHTTPServer):
 
 def warm():
     """The first read of the Sheet and the prices, begun before anyone asks and without delaying startup."""
-    sync_sheet()
+    sync_beside_prices()
     try:
         desk()
     except Exception as e:                          # a page that opens will say it properly

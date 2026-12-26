@@ -16,7 +16,7 @@ def answer(desk, sources, error=""):
         if lines:
             items.append({"id": id, "level": level, "title": title, "lines": lines})
 
-    add("stale", "problem", "The newest prices and trades could not be read", [f"{error} The figures are from the last reading that worked."] if error else [])
+    add("stale", "problem", "The newest prices and trades could not be read", [f"{error.rstrip('.')}. The figures are from the last reading that worked."] if error else [])
     if desk.sheet.get("ok") is False:
         add("sheet", "problem", "The Google Sheet could not be read", [f"{desk.sheet['error']}. The figures use the copy read before, with trades up to {desk.sheet['latest_trade']}."])
     unpriced = [h.ticker for h in view.open if book.price(h.ticker, book.last)[1]]

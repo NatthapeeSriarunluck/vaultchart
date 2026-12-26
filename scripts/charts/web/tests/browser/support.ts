@@ -147,7 +147,7 @@ export const faint = (where: Locator) => where.evaluate((where: HTMLElement) => 
 
 type Point = [x: number, y: number];
 /** Fingers on the canvas of a candle chart, from its top left corner. `to` moves them in steps, as a hand does. */
-export async function hand(page: Page, canvas = page.locator('main canvas')) {
+export async function hand(page: Page, canvas = page.locator('main canvas[role="img"]')) {
   const cdp = await page.context().newCDPSession(page), at = (await canvas.boundingBox())!;
   let now: Point[] = [];
   const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: Point[], first = 0) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], i) => ({ x: at.x + x, y: at.y + y, id: first + i })) });

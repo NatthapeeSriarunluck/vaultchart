@@ -6,6 +6,7 @@
 !/middleware.js
 !/vercel.json
 !/.vercelignore
+!/.gitignore
 !/scripts
 !/tests
 !/pytest.ini

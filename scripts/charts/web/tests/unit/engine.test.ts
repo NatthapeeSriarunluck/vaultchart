@@ -20,10 +20,20 @@ class Canvas extends Target {
   toBlob(done: (blob: Blob) => void) { void this.picture.then(() => done(new Blob())); }
   getContext() {
     const known: Record<string, unknown> = { fillText: (text: string, x: number, y: number) => { this.texts.push({ text, x, y, ground: this.last }); }, fill: () => { this.shapes++; },
-      fillRect: (x: number, y: number, w: number, h: number) => { this.fills.push(known.fillStyle); this.last = { colour: known.fillStyle, x, y, w, h }; }, measureText: () => ({ width: 50 }), createLinearGradient: () => ({ addColorStop() {} }) };
-    return new Proxy(known, { get: (of, key) => of[String(key)] ?? (() => {}) });
+      fillRect: (x: number, y: number, w: number, h: number) => { this.fills.push(known.fillStyle); this.last = { colour: known.fillStyle, x, y, w, h }; }, measureText: () => ({ width: 50 }), createLinearGradient: () => GRADIENT };
+    return new Proxy(known, {
+      get: (of, key) => typeof of[String(key)] === 'string' || typeof of[String(key)] === 'number' ? of[String(key)] : (...args: unknown[]) => { this.did.push([key, ...args]); return (of[String(key)] as Listener | undefined)?.(...args as [never]); },
+      set: (of, key, value) => { this.did.push([key, value]); of[String(key)] = value; return true; },
+    });
   }
+  /** Everything a pen did here since this was last emptied. */
+  did: unknown[][] = [];
+  after(el: Glass) { glass = el; }
 }
+const GRADIENT = { addColorStop() {} };
+/** What the engine lays over the chart, for the crosshair. */
+class Glass { style = { display: '' }; children: Canvas[] = []; gone = false; append(c: Canvas) { this.children.push(c); } remove() { this.gone = true; } }
+let glass: Glass;
 
 const DAY = 86400, START = Date.UTC(2026, 0, 1) / 1000;
 /** Forty days, up from 100 to `last`. */
@@ -43,7 +53,7 @@ beforeEach(() => {
   page = Object.assign(new Target(), {
     hidden: false, title: 'Chart · Vaultchart', activeElement: { tagName: 'BODY', id: '', blur() {} }, layer: '', documentElement: { dataset: {} },
     querySelector: (selector: string) => [...LAYERS, TABLE].includes(page.layer) && selector.split(',').some(s => s.trim() === page.layer) ? {} : null,
-    createElement: () => ({ click() {} }),
+    createElement: (tag: string) => tag === 'canvas' ? new Canvas() : tag === 'div' ? new Glass() : { click() {} },
   });
   const meta = { symbol: 'AAPL', name: 'Demo', currency: 'USD', timezone: 'UTC', decimals: 2 };
   answers = {
@@ -67,7 +77,7 @@ beforeEach(() => {
     return { json: async () => structuredClone(answer) };
   });
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const engine = () => import('../../src/candle/engine.js');
 type Engine = Awaited<ReturnType<typeof engine>>;
@@ -207,6 +217,34 @@ test('an answer for the last run does not reach the next one, which asks for its
   expect([E.state.holdings.warnings, page.title]).toEqual([['new'], 'KO 125.00 · Vaultchart']);
 });
 
+test('shares and average costs are there before the gains, once, and never take the place of the whole answer', async () => {
+  const first = '/api/holdings?gain=0', own = (more = {}) => ({ positions: [{ ticker: 'AAPL', symbol: 'AAPL', qty: 7.25, avg_cost: 100, currency: 'USD', brokers: [], ...more }], warnings: [], generated: '2026-02-09' });
+  const gates: Record<string, (answer: object) => void> = {}, plain = fetch, asks = () => asked.filter(url => url.startsWith('/api/holdings'));
+  vi.stubGlobal('fetch', (url: string) => url.startsWith('/api/holdings') ? (asked.push(url), new Promise(land => { gates[url] = answer => land({ json: async () => answer }); })) : plain(url));
+  const { E } = await started();
+  expect(asks()).toEqual([first, '/api/holdings']);
+  gates[first]!(own());
+  await settle();
+  expect([E.getFrame() && E.state.holdings.positions[0]!.avg_cost, E.state.holdings.positions[0]!.gain]).toEqual([100, undefined]);
+  gates['/api/holdings']!(own({ gain: 0.25 }));
+  await settle();
+  expect(E.state.holdings.positions[0]!.gain).toBe(0.25);
+  asked = [];
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(asks()).toEqual(['/api/holdings']);
+});
+
+test.each([['late', { positions: [], warnings: [], generated: 'old' }], ['failed', { error: 'The splits of AAPL could not be read.' }]])('shares and costs alone that come %s change nothing', async (_, answer) => {
+  let land = (_: object) => {};
+  const plain = fetch;
+  vi.stubGlobal('fetch', (url: string) => url.endsWith('?gain=0') ? new Promise(done => { land = answer => done({ json: async () => answer }); }) : plain(url));
+  answers['/api/holdings'] = { ...answers['/api/holdings'] as object, generated: '2026-02-09' };
+  const { E } = await started();
+  land(answer);
+  await settle();
+  expect([E.state.holdings.generated, E.state.holdings.positions.length, E.state.unread]).toEqual(['2026-02-09', 1, false]);
+});
+
 test('while a holding lies over the chart its title stays, and then the price is back at once', async () => {
   const { E } = await started({ symbol: 'KO', interval: '1d' });
   page.title = 'MSFT · Vaultchart';
@@ -254,8 +292,8 @@ test('it keeps asking for the newest bars, quotes, holdings, extended hours, tra
   expect(asked).toContain('/api/chart?symbol=AAPL&interval=1h');
 });
 
-/** How often the chart, the quotes, the holdings and the extended hours are asked for in this long. */
-const counted = async (ms: number) => { asked = []; await vi.advanceTimersByTimeAsync(ms); return ['chart', 'quotes', 'holdings', 'ext'].map(k => asked.filter(url => url.split('?')[0] === `/api/${k}`).length); };
+/** How often the chart, the quotes, the holdings and the extended hours are asked for in this long. The shares alone (gain=0) come with the first holdings only. */
+const counted = async (ms: number) => { asked = []; await vi.advanceTimersByTimeAsync(ms); return ['chart', 'quotes', 'holdings', 'ext'].map(k => asked.filter(url => url.split('?')[0] === `/api/${k}` && !url.endsWith('gain=0')).length); };
 const MINUTE = 60_000, USUAL = [12, 4, 4, 2], SLOW = [1, 1, 1, 1];
 
 test('data that has not changed for ten minutes is asked for once a minute', async () => {
@@ -268,13 +306,14 @@ test('data that has not changed for ten minutes is asked for once a minute', asy
 
 test('each kind of answer goes back to its usual pace by itself, when it changes or fails', async () => {
   answers['/api/quotes'] = { AAPL: { price: 125 } };
+  answers['/api/holdings'] = { ...answers['/api/holdings'] as object, generated: '2026-02-09' };
   await started();
   await vi.advanceTimersByTimeAsync(11 * MINUTE);
   const after = async (path: string, answer: unknown) => { answers[path] = answer; await vi.advanceTimersByTimeAsync(MINUTE); return counted(MINUTE); };
   expect(await after('/api/quotes', { AAPL: { price: 126 } })).toEqual([1, 4, 1, 1]);
   expect(await after('/api/chart', { ...answers['/api/chart'] as object, bars: daily(130) })).toEqual([12, 4, 1, 1]);
   await vi.advanceTimersByTimeAsync(11 * MINUTE);
-  expect(await after('/api/holdings', { positions: [], warnings: [] })).toEqual([1, 1, 4, 1]);
+  expect(await after('/api/holdings', { positions: [], warnings: [], generated: '2026-02-09' })).toEqual([1, 1, 4, 1]);
   expect(await after('/api/ext', { AAPL: { price: 126, pct: 0.01, session: 'post' } })).toEqual([1, 1, 4, 2]);
   await vi.advanceTimersByTimeAsync(11 * MINUTE);
   for (const path of Object.keys(answers)) answers[path] = { error: 'no' };
@@ -296,6 +335,7 @@ test('still data is asked for at the usual pace again once someone looks, or ask
 });
 
 test('the newest bars, the quotes and the holdings are not asked for again while the last answer is on its way', async () => {
+  answers['/api/holdings'] = { ...answers['/api/holdings'] as object, generated: '2026-02-09' };
   await started();
   holdBack(); asked = [];
   await vi.advanceTimersByTimeAsync(60000);
@@ -1066,6 +1106,112 @@ test('a double click on a text asks for its words, on another drawing it does no
   twice(500, 300); expect(E.state.barW).not.toBe(barW);
 });
 
+/** Moves the pointer there, and tells whether the chart under it was painted for that. */
+const moved = (canvas: Canvas, clientX: number, clientY: number) => { canvas.did = []; canvas.fire('pointermove', { clientX, clientY }); paint(); return canvas.did.length > 0; };
+/** What the crosshair says: the price and the day. Nothing when it is not seen. */
+const crossed = () => glass.style.display ? [] : glass.children.flatMap(c => c.texts.slice(-1).map(t => t.text));
+
+test('a pointer that only moves over the chart does not paint the chart again, not even the first time, and the crosshair follows it', async () => {
+  const { E, canvas } = await started();
+  expect([glass.style.display, glass.children.length], 'no crosshair without a pointer').toEqual(['none', 4]);
+  expect([moved(canvas, 600, 200), moved(canvas, 610, 210), moved(canvas, 640, 220)]).toEqual([false, false, false]);
+  expect(crossed()).toEqual([expect.stringMatching(/^\d+\.\d\d$/), expect.stringMatching(/^\d+ \w+ 2026$/)]);
+  const [price, day] = crossed(), bar = E.ui.hover;
+  expect(moved(canvas, 600, 240)).toBe(false);
+  expect([+crossed()[0] < +price, crossed()[1] === day, E.ui.hover < bar]).toEqual([true, false, true]);
+  expect(moved(canvas, 860, 240), 'over the prices it is not seen').toBe(false);
+  expect([crossed(), E.ui.hover]).toEqual([[], 39]);
+  moved(canvas, 600, 240); canvas.fire('pointerleave'); paint();
+  expect([crossed(), E.ui.hover], 'and it goes with the pointer').toEqual([[], 39]);
+  const was = glass; E.stop();
+  expect(was.gone, 'and with the chart').toBe(true);
+});
+
+test('the crosshair takes little memory, and its parts lie on whole pixels of the screen', async () => {
+  const { canvas } = await started();
+  for (const dpr of [1, 1.25, 1.5, 2, 3]) {
+    Object.assign(win, { devicePixelRatio: dpr });
+    moved(canvas, 600, 200);
+    expect(glass.children.reduce((all, c) => all + c.width * c.height, 0) / (canvas.width * canvas.height), `${dpr}`).toBeLessThan(0.02);
+    for (const { style } of glass.children) for (const at of Object.values(style).filter(v => /px$/.test(v))) expect(Math.abs(parseFloat(at) * dpr - Math.round(parseFloat(at) * dpr)), `${dpr}: ${at}`).toBeLessThan(1e-6);
+  }
+});
+
+test('every paint covers every pixel of the canvas, also where the page ends within one', async () => {
+  const { canvas } = await started();
+  Object.assign(win, { devicePixelRatio: 1.5 }); canvas.clientWidth = 901; canvas.clientHeight = 601;
+  expect(moved(canvas, 600, 200), 'the window is on another screen, which nothing tells the engine').toBe(true);
+  expect([canvas.width, canvas.height]).toEqual([1352, 902]);
+  expect(canvas.did.filter(([what]) => what !== 'fillStyle').slice(0, 2)).toEqual([['setTransform', 1, 0, 0, 1, 0, 0], ['fillRect', 0, 0, 1352, 902]]);
+});
+
+// What is painted under the pointer stays until something calls for a new paint. So whatever can be done to the engine is done here with the pointer on the chart,
+// and then the chart must look as one that is painted anew. An export or an event that is not in the lists fails as well.
+test('nothing that is done to the chart leaves an old picture under a pointer that moves on', async () => {
+  put('drawings', LINE);
+  const fonts = Object.assign(new Target(), { ready: Promise.resolve() }); Object.assign(page, { fonts });
+  answers['/api/levels'] = { levels: [{ price: 105, gap: 0.2, reasons: ['Low'], model_return: 0.1 }] };
+  const { E, canvas } = await started(), at = (clientX: number, clientY: number, more = {}) => ({ button: 0, pointerId: 1, clientX, clientY, deltaX: 0, deltaY: 0, ...more });
+  const tick = (ms: number, path: string, answer: unknown) => async () => { answers[path] = answer; await vi.advanceTimersByTimeAsync(ms); };
+  const own = (qty: number) => ({ positions: [{ ticker: 'AAPL', symbol: 'AAPL', qty, avg_cost: 104, currency: 'USD', brokers: [] }], warnings: [] });
+  const bars = (c: number) => ({ bars: [{ ...daily(125)[39], c }], meta: {} });
+  const actions: Record<string, (() => unknown)[]> = {
+    expectSymbol: [() => E.expectSymbol('GE')],
+    setHideAmounts: [() => E.setHideAmounts(true), () => E.setHideAmounts(false)], setCost: [() => E.setCost(90), () => E.setCost()], setCovered: [() => E.setCovered(true), () => E.setCovered(false)],
+    setType: ['line', 'area', 'bars', 'ha', 'candles'].map(type => () => E.setType(type)),
+    toggle: (['log', 'magnet', 'hideDraw', 'showTrades', 'showLevels', 'showExt'] as const).flatMap(key => [() => E.toggle(key), () => E.toggle(key)]),
+    setTool: [() => E.setTool('trend'), () => canvas.fire('pointerdown', at(300, 150)), () => E.setTool('')],
+    select: [() => E.select('line'), () => E.select(null)], setStyle: [() => { E.select('line'); E.setStyle('color', '#ff0000'); }], duplicateSelected: [() => E.duplicateSelected()], undo: [() => E.undo()],
+    addInd: [...Object.keys(E.INDICATORS)].map(id => () => E.addInd(id)), updateInst: [() => E.updateInst(E.state.inds.at(-1)!, { len: 9 }, E.state.inds.at(-1)!.colors)], removeInd: [() => { for (const { uid } of [...E.state.inds].slice(3)) E.removeInd(uid); }],
+    zoom: [() => E.zoom(1), () => E.zoom(-1)], resetView: [() => { press('ArrowLeft'); E.resetView(); }], setWatch: [() => E.setWatch(['KO'])], snapshot: [() => E.snapshot()], reload: [() => E.reload()],
+    setIntervalId: [() => E.setIntervalId('1w'), () => E.setIntervalId('5m'), () => E.setIntervalId('1d')], setSymbol: [() => E.setSymbol('KO'), () => E.setSymbol('AAPL')],
+    removeDrawing: [() => E.removeDrawing('line'), () => E.undo()], clearDrawings: [() => E.clearDrawings(), () => E.undo()],
+    stop: [() => { E.stop(); E.start(on(canvas), AAPL); }], start: [() => E.start(on(canvas), { ...AAPL, readOnly: true }), () => E.start(on(canvas), AAPL)],
+  };
+  const events: Record<string, (() => unknown)[]> = {
+    pointerdown: [() => canvas.fire('pointerdown', at(500, 200)), () => page.fire('pointerdown', { pointerType: 'touch', target: page })], pointerup: [() => canvas.fire('pointerup', at(500, 200))],
+    pointermove: [() => [at(400, 200), at(600, 260, { pointerId: 2 })].forEach(e => canvas.fire('pointerdown', { ...e, pointerType: 'touch' })), () => canvas.fire('pointermove', at(660, 280, { pointerId: 2 })),
+      () => [2, 1].forEach(pointerId => canvas.fire('pointerup', at(660, 280, { pointerId }))), () => drag(canvas, 500, 200), () => drag(canvas, 860, 200), () => drag(canvas, 500, 590)], pointerleave: [() => canvas.fire('pointerleave')],
+    pointercancel: [() => { canvas.fire('pointerdown', at(500, 200)); canvas.fire('pointermove', at(560, 210)); canvas.fire('pointercancel', at(560, 210)); }],
+    mousedown: [() => canvas.fire('mousedown')], dblclick: [() => canvas.fire('dblclick', at(860, 200)), () => canvas.fire('dblclick', at(500, 200))], contextmenu: [() => canvas.fire('contextmenu', at(500, 60))],
+    wheel: [() => canvas.fire('wheel', at(500, 200, { deltaY: 60 })), () => canvas.fire('wheel', at(500, 200, { deltaX: 60 })), () => canvas.fire('wheel', at(860, 200, { deltaY: 60 }))],
+    keydown: ['+', '-', 'ArrowLeft', 'ArrowRight', 'Escape'].map(key => () => press(key)), contextrestored: [() => canvas.fire('contextrestored')], loadingdone: [() => fonts.fire('loadingdone')],
+    'vc-theme': [() => { theme['--color-up'] = '#00ff00'; win.fire('vc-theme'); }], visibilitychange: [() => page.fire('visibilitychange')], 'vc-sheet': [() => { answers['/api/holdings'] = own(3); win.fire('vc-sheet'); }],
+    storage: [() => { put('drawings', { AAPL: [{ ...LINE.AAPL[0], id: 'new', pts: [{ t: 0, p: 108 }] }] }); win.fire('storage', { key: 'vc.drawings' }); }, () => { put('inds', []); win.fire('storage', { key: 'vc.inds' }); }],
+  };
+  const byItself: Record<string, (() => unknown)[]> = {
+    'a new price': [tick(5000, '/api/chart', bars(124.5))], 'other holdings': [tick(15000, '/api/holdings', own(5))], 'a price after hours': [tick(30000, '/api/ext', { AAPL: { price: 126, pct: 0.01, session: 'post' } })],
+    'a trade and a level': [async () => { answers['/api/trades'] = [{ date: dateOf(30), action: 'SELL', qty: 1, price: 120, currency: 'USD' }]; answers['/api/levels'] = { levels: [] }; await vi.advanceTimersByTimeAsync(300000); }],
+    'the size and the pixels of the screen, before they are told': [() => { canvas.clientWidth = 880; }, () => { Object.assign(win, { devicePixelRatio: 2 }); }],
+  };
+  const reads = ['subscribe', 'subscribeFrame', 'getVersion', 'getFrame', 'legend', 'selected', 'fmtQty', 'dlist', 'lastBars'];
+  expect(Object.keys(E).filter(name => typeof E[name as keyof Engine] === 'function' && !reads.includes(name)).sort(), 'every export that is no reading').toEqual(Object.keys(actions).sort());
+  expect([...new Set([canvas, page, win, fonts].flatMap(t => t.listeners.map(([type]) => type)))].sort(), 'every event').toEqual(Object.keys(events).sort());
+
+  /** The chart as it is under the pointer: all that was painted since it was last filled from edge to edge. */
+  const picture = () => canvas.did.slice(canvas.did.findLastIndex(([what], k) => what === 'fillRect' && canvas.did[k - 2]?.[0] === 'setTransform' && canvas.did[k - 2][1] === 1));
+  for (const [what, steps] of Object.entries({ ...actions, ...events, ...byItself })) for (const [k, step] of steps.entries()) {
+    canvas.fire('pointermove', at(600, 200)); paint();
+    await step(); await settle();
+    canvas.fire('pointermove', at(603, 203)); paint();
+    const under = picture();
+    canvas.fire('contextrestored'); paint();      // which paints it anew and changes nothing
+    expect.soft(under, `${what} ${k + 1}`).toEqual(picture());
+  }
+});
+
+test('a drawing under the pointer is drawn as such, and as before when the pointer has left it', async () => {
+  put('drawings', LINE);
+  const { E, canvas } = await started(), line = canvas.texts.find(t => t.ground?.colour === LINE.AAPL[0].style.color)!;
+  const at = line.y, far = at > 200 ? at - 100 : at + 100;
+  moved(canvas, 600, far); expect(moved(canvas, 610, far)).toBe(false);
+  expect([moved(canvas, 610, at), canvas.style.cursor], 'over it').toEqual([true, 'grab']);
+  expect(moved(canvas, 620, at), 'along it').toBe(false);
+  expect(moved(canvas, 620, far), 'away').toBe(true);
+  E.setTool('trend'); canvas.fire('pointerdown', { button: 0, pointerId: 1, clientX: 300, clientY: 150 }); paint();
+  expect([moved(canvas, 400, 180), moved(canvas, 420, 190)], 'a line that is being drawn follows the pointer').toEqual([true, true]);
+});
+
 test('holdings that cannot be read are told apart from holdings that are not here yet', async () => {
   answers['/api/holdings'] = { error: 'no' };
   const { E } = await started();
@@ -1123,4 +1269,235 @@ test('while the table stands in place of the chart only a letter does something'
 test('engine.d.ts names exactly what engine.js exports', async () => {
   const types = readFileSync(new URL('../../src/candle/engine.d.ts', import.meta.url), 'utf8');
   expect([...types.matchAll(/^export (?:const|function) (\w+)/gm)].map(m => m[1]).sort()).toEqual(Object.keys(await engine()).sort());
+});
+
+test('a chart that was left is there at once when it is chosen again, under the time of its prices and with nothing of the owner on it, until all of it was read anew', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000), { E, canvas } = await started();
+  now.mockReturnValue(1_005_000); answers['/api/chart'] = { bars: [{ ...daily(125)[39], c: 124 }], meta: {} };
+  await vi.advanceTimersByTimeAsync(5000);                                  // a live price, which is kept with it
+  answers['/api/chart'] = { bars: daily(60), meta: { symbol: 'KO', currency: 'USD', timezone: 'UTC', decimals: 2 } };
+  E.setSymbol('KO'); await settle();
+  now.mockReturnValue(1_065_000);
+  const land = holdBack('/api/chart');
+  answers['/api/chart'] = { bars: daily(125).map(b => ({ ...b, o: b.o / 2, h: b.h / 2, l: b.l / 2, c: b.c / 2 })), meta: { symbol: 'AAPL', currency: 'USD', timezone: 'UTC', decimals: 2 } };      // it was split meanwhile
+  const asks = charts();
+  E.setSymbol('AAPL'); await settle();
+  expect([charts() - asks, E.legend()!.symbol, E.state.bars.at(-1)!.c, E.ui.at, E.ui.old]).toEqual([1, 'AAPL', 124, 1_005_000, true]);
+  expect([page.title, costLabel(canvas), E.legend()!.trades]).toEqual(['KO 60.00 · Vaultchart', [], []]);      // the address's title is the router's
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(E.ui.view).toBeNull();
+  expect(asked.filter(url => url.includes('AAPL') && url.includes('recent=1')), 'no live price is mixed into them').toHaveLength(1);
+  land(); await settle();
+  expect([E.state.bars.map(b => b.c), page.title, E.ui.at, E.ui.old]).toEqual([daily(125).map(b => b.c / 2), 'AAPL 62.50 · Vaultchart', 1_065_000, false]);
+  now.mockRestore();
+});
+
+test('a chart that was left and cannot be read again goes, and one that is too old is not shown', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000), { E } = await started(), good = answers['/api/chart'];
+  E.setSymbol('KO'); await settle();
+  now.mockReturnValue(1_100_000); answers['/api/chart'] = { error: 'no answer' };
+  E.setSymbol('AAPL'); await settle();
+  expect([E.state.bars.length, E.ui.msg]).toEqual([0, 'Could not load AAPL: no answer']);
+  now.mockReturnValue(1_100_000 + 31 * 60_000); answers['/api/chart'] = good;
+  const land = holdBack('/api/chart');
+  E.setSymbol('KO'); await settle();
+  expect([E.state.bars.length, E.ui.at]).toEqual([0, 0]);
+  land(); await settle(); now.mockRestore();
+});
+
+/** What was asked of the charts since `from`: whole ones, and the newest bars alone. */
+const askedOf = (from = 0) => { const all = asked.slice(from).filter(url => url.startsWith('/api/chart?')); return [all.filter(url => !url.includes('recent')).length, all.filter(url => url.includes('recent')).length]; };
+
+test('a chart that was left a moment ago is live and not read again, only its newest bars at once', async () => {
+  const { E } = await started();
+  E.setSymbol('KO'); await settle();
+  const from = asked.length;
+  E.setSymbol('AAPL'); page.title = 'AAPL · Vaultchart'; E.setSymbol('AAPL');      // the page tells it, the router writes its title, and the page tells it again
+  expect([page.title, E.ui.old, E.ui.status]).toEqual(['AAPL 125.00 · Vaultchart', false, expect.stringMatching(/^prices may be delayed/)]);
+  await settle();
+  expect(askedOf(from)).toEqual([0, 1]);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(askedOf(from)).toEqual([0, 2]);
+  E.reload();
+  expect(askedOf(from), 'asked for by hand, all of it is read').toEqual([1, 2]);
+});
+
+const OLD = /^Not the latest, from \d\d:\d\d$/;
+/** AAPL is on the chart as it was a minute ago, and its answer, `next`, waits for `land`. */
+async function old(options?: Parameters<Engine['start']>[1], next = answers['/api/chart']) {
+  let ms = 1_000_000; vi.spyOn(Date, 'now').mockImplementation(() => ms);
+  const { E, canvas } = await started(options);
+  E.stop(); ms += 60_000;
+  const land = holdBack('/api/chart'); answers['/api/chart'] = next;
+  E.start(on(canvas), options ?? AAPL); await settle();
+  return { E, canvas, land };
+}
+/** The colour of the tag with the last price on the axis. */
+const lastTag = (canvas: Canvas) => { canvas.texts = []; win.fire('vc-theme'); paint(); return canvas.texts.filter(t => t.text === '125.00' && t.ground!.x > 800).map(t => t.ground!.colour); };
+
+test('bars that are not the latest say so on the chart itself for as long as they are shown, and their last price is not green or red', async () => {
+  const { E, canvas, land } = await old();
+  expect([written(canvas, OLD).length, lastTag(canvas)]).toEqual([1, ['#3b424c']]);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(written(canvas, OLD), 'an answer that does not come').toHaveLength(1);
+  E.reload();
+  expect([written(canvas, OLD).length, E.ui.old, E.ui.at], 'read again by hand').toEqual([1, true, 1_000_000]);
+  E.setSymbol('KO');
+  expect([written(canvas, OLD).length, E.legend()!.symbol, E.ui.old, E.ui.at], 'another one that was never read').toEqual([1, 'AAPL', true, 1_000_000]);
+  land(); await settle();
+  expect([written(canvas, OLD), E.ui.old, lastTag(canvas)]).toEqual([[], false, ['#3fb68b']]);
+});
+
+test('the read-only chart says it too, and has no cost or trades on old bars', async () => {
+  const { E, canvas, land } = await old({ ...AAPL, readOnly: true, cost: 100 });
+  expect([written(canvas, OLD).length, costLabel(canvas), E.legend()!.trades, E.lastBars(3)]).toEqual([1, [], [], []]);
+  land(); await settle();
+  expect([written(canvas, OLD), costLabel(canvas).length, E.legend()!.trades.length]).toEqual([[], 1, 1]);
+});
+
+test('an interval that was left comes back the same way: nothing of the owner stands on its old bars', async () => {
+  let ms = 1_000_000; vi.spyOn(Date, 'now').mockImplementation(() => ms);
+  const { E, canvas } = await started();
+  E.setIntervalId('1w'); await settle(); ms += 60_000;
+  const land = holdBack('/api/chart');
+  E.setIntervalId('1d'); await settle();
+  expect([written(canvas, OLD).length, E.legend()!.interval, costLabel(canvas), E.legend()!.trades, E.lastBars(3)]).toEqual([1, 'D', [], [], []]);
+  land(); await settle();
+  expect([written(canvas, OLD), costLabel(canvas).length, E.legend()!.trades.length]).toEqual([[], 1, 1]);
+});
+
+test('no drawing stands on old bars, and none can be made there', async () => {
+  put('drawings', LINE);
+  const { E, canvas, land } = await old(), line = () => { canvas.texts = []; win.fire('vc-theme'); paint(); return canvas.texts.filter(t => t.ground?.colour === LINE.AAPL[0].style.color).length; };
+  E.setTool('hline'); canvas.fire('pointerdown', { button: 0, pointerId: 1, clientX: 400, clientY: 200 });
+  expect([line(), E.dlist().length]).toEqual([0, 1]);
+  land(); await settle();
+  expect(line()).toBe(1);
+});
+
+/** The same days, the first ones gone and `more` new ones after them. */
+const later = (more: number) => { const bars = daily(125); return { bars: [...bars.slice(2), ...Array.from({ length: more }, (_, i) => ({ ...bars[39], t: START + (40 + i) * DAY }))], meta: { symbol: 'AAPL', currency: 'USD', timezone: 'UTC', decimals: 2 } }; };
+const dayAt = (E: Engine) => E.state.bars[Math.round(E.state.right)]?.t;
+
+test('new bars go on to the latest in a view that nobody moved', async () => {
+  const { E, land } = await old(AAPL, later(5));
+  land(); await settle();
+  expect([E.state.bars.length, E.state.right]).toEqual([43, 42 + 8]);
+});
+
+test('new bars do not move a view that was moved while the old ones were shown, also under the hand', async () => {
+  const { E, canvas, land } = await old(AAPL, later(5)), at = { button: 0, pointerId: 1, clientY: 200 };
+  canvas.fire('pointerdown', { ...at, clientX: 300 }); canvas.fire('pointermove', { clientX: 300 + 16 * E.state.barW, clientY: 200 }); paint();
+  const right = E.state.right, day = dayAt(E);
+  expect(right).toBe(39 + 8 - 16);
+  land(); await settle();
+  expect([E.state.right, dayAt(E)], 'two days fewer before it').toEqual([right - 2, day]);
+  canvas.fire('pointermove', { clientX: 300 + 17 * E.state.barW, clientY: 200 }); paint();
+  expect(E.state.right, 'and the drag goes on from there').toBe(right - 3);
+  canvas.fire('pointerup');
+});
+
+test('two fingers that zoom old bars hold the same day when the new ones come', async () => {
+  const { E, canvas, land } = await old(AAPL, later(5)), touch = (type: string, pointerId: number, clientX: number) => canvas.fire(type, { pointerType: 'touch', button: 0, pointerId, clientX, clientY: 200 });
+  touch('pointerdown', 1, 300); touch('pointerdown', 2, 500); touch('pointermove', 2, 560); paint();
+  const day = dayAt(E), right = E.state.right;
+  land(); await settle();
+  touch('pointermove', 2, 560); paint();
+  expect(dayAt(E)).toBe(day);
+  expect(E.state.right).toBeCloseTo(right - 2);
+});
+
+test('it keeps the last charts, as many as their bars allow', async () => {
+  let ms = 1_000_000;
+  const now = vi.spyOn(Date, 'now').mockImplementation(() => ms), { E } = await started(), of = (bars: number) => ({ ...answers['/api/chart'] as object, bars: Array.from({ length: bars }, (_, i) => ({ ...daily(125)[0], t: START + i * DAY })) });
+  /** Opens them one after another, and says which are still there a minute later. */
+  const kept = async (names: string[]) => {
+    for (const name of names) { E.setSymbol(name); await settle(); }
+    E.setSymbol('LAST'); await settle(); ms += 60_000;
+    const land = holdBack('/api/chart'), there = names.filter(name => { E.setSymbol(name); return E.ui.old && E.legend()!.symbol; });
+    land(); await settle(); held = null;
+    return there;
+  };
+  const names = Array.from({ length: 14 }, (_, i) => 'S' + i);
+  vi.stubGlobal('fetch', async (url: string) => { asked.push(url); const symbol = new URL(url, 'http://x').searchParams.get('symbol') ?? '', path = url.split('?')[0]; if (held && path === '/api/chart') await held; return { json: async () => path === '/api/chart' ? { ...of(symbol[0] === 'B' ? 30_000 : 10), meta: { symbol, currency: 'USD', timezone: 'UTC', decimals: 2 } } : structuredClone(answers[path]) }; });
+  expect(await kept(names)).toEqual(names.slice(3));      // and LAST
+  expect(await kept(['B1', 'B2', 'B3'])).toEqual(['B2', 'B3']);
+  now.mockRestore();
+}, 20_000);
+
+const wholes = () => asked.filter(url => url.startsWith('/api/chart?') && !url.includes('recent')).map(url => new URL(url, 'http://x').searchParams.get('symbol'));
+
+test('the chart that is likely to be next is read ahead, one at a time, and opened without asking again', async () => {
+  const { E } = await started();
+  E.setWatch(['AAPL', 'KO', 'GE', 'V']); await settle(); asked.length = 0;
+  const land = holdBack('/api/chart');
+  E.expectSymbol('KO'); E.expectSymbol('GE'); E.setSymbol('KO');
+  expect(wholes(), 'what is on its way already is waited for').toEqual(['KO']);
+  land(); await settle();
+  expect([wholes(), page.title], 'from AAPL to KO: GE comes next').toEqual([['KO', 'GE'], 'KO 125.00 · Vaultchart']);
+  E.setSymbol('GE');
+  expect([page.title, E.ui.old]).toEqual(['GE 125.00 · Vaultchart', false]);
+  await settle();
+  expect(wholes()).toEqual(['KO', 'GE', 'V']);
+  E.setSymbol('AAPL'); await settle();
+  expect(wholes(), 'not a neighbour: nothing is read ahead').toEqual(['KO', 'GE', 'V']);
+});
+
+test('a chart that could not be read ahead, or that hangs, is asked for when it is opened', async () => {
+  let ms = 1_000_000; vi.spyOn(Date, 'now').mockImplementation(() => ms);
+  const { E } = await started(), good = answers['/api/chart'], land = holdBack('/api/chart');
+  answers['/api/chart'] = { error: 'no answer' };
+  E.expectSymbol('KO'); answers['/api/chart'] = good; E.setSymbol('KO');
+  land(); await settle();
+  expect(page.title).toBe('KO 125.00 · Vaultchart');
+  const late = holdBack('/api/chart');
+  E.expectSymbol('GE'); ms += 6000; held = null; E.setSymbol('GE'); await settle();
+  expect(page.title).toBe('GE 125.00 · Vaultchart');
+  E.expectSymbol('V'); expect(wholes().at(-1), 'and does not keep the next one from being read').toBe('GE');
+  ms += 6000; E.expectSymbol('V'); await settle();
+  expect(wholes().at(-1)).toBe('V');
+  E.setSymbol('KO'); await settle();
+  late(); await settle(); ms += 60_000;
+  holdBack('/api/chart'); E.setSymbol('GE');
+  expect(E.ui.at, 'the late answer does not take the place of the newer one').toBe(1_006_000);
+});
+
+test('what was read ahead has the time at which it was asked for, and is old after 15 seconds as any other', async () => {
+  let ms = 1_000_000; vi.spyOn(Date, 'now').mockImplementation(() => ms);
+  const { E } = await started(), land = holdBack('/api/chart');
+  E.expectSymbol('KO'); ms += 20_000; land(); await settle(); held = null;
+  const later = holdBack('/api/chart');
+  E.setSymbol('KO'); await settle();
+  expect([E.ui.old, E.ui.at, page.title]).toEqual([true, 1_000_000, 'AAPL 125.00 · Vaultchart']);
+  later(); await settle();
+  expect([E.ui.old, page.title]).toEqual([false, 'KO 125.00 · Vaultchart']);
+});
+
+test('no more than six charts a minute are read for nothing, and those that are opened do not count', async () => {
+  let ms = 1_000_000; vi.spyOn(Date, 'now').mockImplementation(() => ms);
+  const { E } = await started(), look = async (name: string) => { const before = wholes().length; E.expectSymbol(name); await settle(); return wholes().length - before; };
+  let read = 0;
+  for (let i = 0; i < 20; i++) read += await look('S' + i);
+  expect(read).toBe(6);
+  E.setSymbol('S1'); await settle();
+  expect([await look('T1'), await look('T2')]).toEqual([1, 0]);
+  ms += 61_000;
+  expect(await look('T2')).toBe(1);
+  answers['/api/chart'] = { error: 'busy' }; ms += 61_000; read = 0;
+  for (let i = 0; i < 20; i++) read += await look('T3');
+  expect(read, 'one that fails is not asked for on and on').toBe(6);
+});
+
+test('nothing is read ahead in the background, with a finger, on a line that is to be spared, or for the read-only chart', async () => {
+  const { E } = await started(), line = (connection: unknown) => vi.stubGlobal('navigator', { connection }), look = async () => { const before = wholes().length; E.expectSymbol('KO'); E.setWatch(E.state.watch); await settle(); return wholes().length - before; };
+  page.hidden = true; expect(await look(), 'hidden').toBe(0); page.hidden = false;
+  Object.assign(win, { matchMedia: () => ({ matches: true }) }); expect(await look(), 'touch').toBe(0); Object.assign(win, { matchMedia: () => ({ matches: false }) });
+  line({ saveData: true, effectiveType: '4g', downlink: 10 }); expect(await look(), 'Save-Data').toBe(0);
+  line({ saveData: false, effectiveType: '2g', downlink: 2 }); expect(await look(), '2g').toBe(0);
+  line({ saveData: false, effectiveType: '3g', downlink: 0.4 }); expect(await look(), 'slow').toBe(0);
+  E.expectSymbol('AAPL'); E.expectSymbol(''); await settle(); expect(wholes(), 'the one that is shown, or none').toEqual(['AAPL']);
+  line({ saveData: false, effectiveType: '3g', downlink: 5 }); expect(await look(), 'only far away').toBe(1);
+  E.stop(); E.expectSymbol('GE'); expect(wholes().at(-1), 'not when no chart runs').toBe('KO');
+  E.start(on(new Canvas()), { ...AAPL, readOnly: true }); await settle();
+  E.expectSymbol('GE'); expect(wholes()).not.toContain('GE');
 });

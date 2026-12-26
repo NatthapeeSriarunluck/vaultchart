@@ -1,7 +1,14 @@
 // How a number is written. Every figure on the portfolio pages goes through one of these styles.
 import type { Currency } from '../data/api';
 
-const fixed = (v: number, d: number) => Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const made = new Map<string, Intl.NumberFormat>();
+/** A number with commas and between `least` and `most` decimals. The browser takes far longer to make a format than to use one, and `toLocaleString` makes one each time. */
+export function grouped(v: number, least: number, most: number) {
+  const key = least + ' ' + most, format = made.get(key) ?? new Intl.NumberFormat('en-US', { minimumFractionDigits: least, maximumFractionDigits: most });
+  made.set(key, format);
+  return format.format(v);
+}
+const fixed = (v: number, d: number) => grouped(Math.abs(v), d, d);
 /** A minus before a negative number, and with `plus` a plus before a positive one. A number that rounds to nothing has no sign. */
 const signed = (v: number, text: string, plus = '') => (!/[1-9]/.test(text) ? '' : v < 0 ? '−' : plus) + text;
 
@@ -31,7 +38,7 @@ export const formats = (base: Currency) => OWN[base];
 export const priced = (base: Currency) => CURRENCIES[base];
 
 /** A number of shares, with its decimals at any size. */
-export const amount = (v: number, most = 4) => hidden ? DOTS : v.toLocaleString('en-US', { maximumFractionDigits: most });
+export const amount = (v: number, most = 4) => hidden ? DOTS : grouped(v, 0, most);
 /** A sentence of the server's that may name a number of units, or quote a cell of the Sheet: one that is not a number, or a number where the ticker or the action should be. */
 export const told = (text: string) => hidden ? text.replace(/\d[\d,.]*(e[+-]?\d+)?(?= units\b)|(?<=to float: )(['"]).*?\2|(?<=the action )"[^"]*\d[^"]*"|(?<=^Sheet row .*)(?<= )[\d.,]*\d(?= .*was left out: )/g, DOTS) : text;
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

@@ -95,3 +95,47 @@ def test_vercel_gives_the_app_at_every_page_address(path):
 def test_vercel_sends_answers_to_the_server_and_leaves_the_rest_alone():
     assert vercel("/api/portfolio") == vercel("/api/nothing") == "/api/index"
     assert [vercel(p) for p in ("/auth/me", "/auth/login", "/auth", "/assets/gone.js", "/assets")] == [None] * 5
+
+
+YEAR = "public, max-age=31536000, immutable"
+BUILT = ["/assets/index-B74wTnrT.js", "/assets/index-CO4M3fym.css", "/assets/candle-Summary-COpx0ysj.js", "/assets/away-LVFWA-OI.js", "/assets/Attention-_EMW52xH.js",
+         "/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2", "/assets/newsreader-latin-ext-wght-normal-C-3rgBeH.woff2"]
+
+
+def kept(path):
+    """How long vercel.json has a browser keep the file at this address, or none. Only what stands after "handle": "hit" counts, which Vercel reads once it has found a file."""
+    phase, rules = None, []
+    for r in json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))["routes"]:
+        phase = r.get("handle", phase)
+        if phase == "hit" and "src" in r:
+            rules.append(r)
+    return next((r["headers"]["Cache-Control"] for r in rules if re.search(r["src"], path)), None)
+
+
+@pytest.mark.parametrize("path", BUILT)
+def test_a_browser_keeps_a_built_file_for_a_year(path):
+    assert kept(path) == YEAR
+
+
+@pytest.mark.parametrize("path", ["/", "/index.html", "/holdings", "/icon.svg", "/manifest.webmanifest", "/api/portfolio", "/auth/me", "/assets/", "/assets/probe.js"])
+def test_a_browser_asks_again_for_what_keeps_its_name_when_it_changes(path):
+    assert kept(path) is None
+
+
+def test_every_built_file_has_its_content_in_its_name():
+    """What public/ holds goes out under its own name, so nothing there may land in assets/. Vite names all the rest, fonts too, by [name]-[hash]."""
+    web = ROOT / "scripts/charts/web"
+    assert not (web / "public/assets").exists()
+    config = (web / "vite.config.ts").read_text(encoding="utf-8")
+    assert "[name]-[hash].js`" in config and "assetFileNames" not in config and "hashCharacters" not in config
+    built = [f"/assets/{p.name}" for p in (ROOT / "scripts/charts/dist/assets").glob("*") if p.name != "probe.js"]      # none on a machine that has not built the app
+    assert [p for p in built if kept(p) != YEAR] == []
+
+
+def test_only_a_file_that_was_found_is_kept():
+    """A rule of "headers", or a route before the first "handle", goes by the address alone, and `vercel build` puts it before the sign-in check. A redirect
+    to the sign-in page or a "not found" could then be kept for a year in the place of the file."""
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    assert "headers" not in config
+    assert config["routes"][0] == {"handle": "hit"} and [r for r in config["routes"] if "handle" in r] == [{"handle": "hit"}]
+    assert all(r["continue"] is True and set(r) == {"src", "headers", "continue"} for r in config["routes"][1:])      # Vercel refuses anything else here

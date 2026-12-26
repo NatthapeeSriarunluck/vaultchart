@@ -4,6 +4,7 @@ Pure functions over daily lists. A list has one entry for every calendar day, so
 a number of days. The details (which days count, what happens in a short history) are written down in
 tests/charts/fixtures/expected.md, sections 3 to 5.
 """
+from bisect import bisect_right
 from calendar import monthrange
 from datetime import date, timedelta
 
@@ -178,12 +179,17 @@ class Track:
     def __init__(self, value, flow, level, origin=1.0, busy=None, lost=None):
         self.value, self.flow, self.level, self.origin, self.busy, self.lost = value, flow, level, origin, busy, lost
         self.moves = [i for i, f in enumerate(flow) if f]
+        self.moved = [flow[i] for i in self.moves]
 
     def at(self, i):
         return self.value[i] if i >= 0 else 0.0
 
+    def within(self, s):
+        """Where the moves of a Span are in `moves`. Looked up, not searched for: a chart asks it for every day."""
+        return slice(bisect_right(self.moves, s.start), bisect_right(self.moves, s.end))
+
     def added(self, s):
-        return sum(self.flow[i] for i in self.moves if s.start < i <= s.end)
+        return sum(self.moved[self.within(s)])
 
     def gain(self, s):
         return self.at(s.end) - self.at(s.start) - self.added(s)
@@ -194,7 +200,7 @@ class Track:
     def money(self, s, guess=0.0):
         """For the stretch itself, never yearly."""
         share = (lambda i: (s.end - i) / s.days) if s.days else (lambda i: 1.0)
-        return money_rate(self.at(s.start), self.at(s.end), [(share(i), self.flow[i]) for i in self.moves if s.start < i <= s.end], guess)
+        return money_rate(self.at(s.start), self.at(s.end), [(share(i), self.flow[i]) for i in self.moves[self.within(s)]], guess)
 
     def time(self, s):
         if self.busy and not any(self.busy[i] for i in s.inside()):
