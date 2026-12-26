@@ -23,7 +23,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import date, datetime, timedelta, timezone
@@ -60,6 +60,8 @@ PORTFOLIO_ROUTES = set(contract.ANSWERS)
 FUND = ".BKFUND"                 # our suffix for Thai mutual funds, priced from Finnomena instead of Yahoo
 FUNDS = ("Thai mutual funds", "ETFs", "Funds")      # the asset types that hold other companies
 _cache = {}
+_asking = {}                     # key -> the Future of a lookup that is on its way
+_asking_lock = threading.Lock()
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 SYNC_EVERY = 300                 # seconds between automatic re-reads of the Sheet
 _sync = {"at": 0.0, "read": 0.0, "ok": None, "error": "", "trades": 0, "changed_at": 0.0}      # at: when it was last tried; read: when that last worked
@@ -76,6 +78,9 @@ def sync_sheet(force=False):
     with _sync_lock:
         if not force and outside.now() - _sync["at"] < SYNC_EVERY:
             return dict(_sync)
+        pool = ThreadPoolExecutor(1)
+        tab = pool.submit(sync_portfolios)          # the two tabs are read at the same time
+        pool.shutdown(wait=False)
         try:
             req = urllib.request.Request(sheet_url(), headers={"User-Agent": "Mozilla/5.0"})
             with outside.open_url(req, timeout=20) as resp:
@@ -90,7 +95,7 @@ def sync_sheet(force=False):
             _sync.update(at=outside.now(), read=outside.now(), ok=True, error="", trades=len(ledger))
         except Exception as e:
             _sync.update(at=outside.now(), ok=False, error=str(e))
-        sync_portfolios()
+        tab.result()
         _desk["at"] = 0.0                           # the next answer is made from what was just read
         return dict(_sync)
 
@@ -111,15 +116,30 @@ def sync_portfolios():
 
 
 def cached(key, ttl, fn):
-    hit = _cache.get(key)
-    if hit and outside.now() - hit[0] < ttl:
-        return hit[1]
-    value = fn()
-    if len(_cache) > 600:                           # nothing is kept longer than a day, so older entries are dead weight
-        for old in [k for k, (at, _) in list(_cache.items()) if outside.now() - at > 86400]:
-            _cache.pop(old, None)
-    _cache[key] = (outside.now(), value)
-    return value
+    """fn(), kept for ttl seconds. Callers who miss while another is already asking take that answer, or its error."""
+    with _asking_lock:
+        hit = _cache.get(key)
+        if hit and outside.now() - hit[0] < ttl:
+            return hit[1]
+        running = _asking.get(key)
+        if running is None:
+            mine = _asking[key] = Future()
+    if running is not None:
+        return running.result()
+    try:
+        value = fn()
+        if len(_cache) > 600:                       # nothing is kept longer than a day, so older entries are dead weight
+            for old in [k for k, (at, _) in list(_cache.items()) if outside.now() - at > 86400]:
+                _cache.pop(old, None)
+        _cache[key] = (outside.now(), value)
+        mine.set_result(value)
+        return value
+    except BaseException as e:
+        mine.set_exception(e)
+        raise
+    finally:
+        with _asking_lock:
+            _asking.pop(key, None)
 
 
 def cached_or_soon_again(key, ttl, fn):
@@ -325,26 +345,28 @@ def watch_row(symbol):
         year = [v for d, v in navs if d > since]
         return {"symbol": symbol, "year_low": min(year), "year_high": max(year), "changes": period_changes(navs, navs[-1][1]), "name": "Mutual fund", "currency": "THB", "decimals": 4, "last": navs[-1][1], "prev": navs[-2][1],
                 "open": None, "high": None, "low": None, "volume": None, "avg_volume": None, "spark": [v for _, v in navs[-30:]], "ext": None}
-    try:
-        res = fetch(chart_path(symbol), {"interval": "1d", "range": "2y"})["chart"]["result"][0]
-    except Exception:
-        return None
-    meta, q = res["meta"], res["indicators"]["quote"][0]
-    days = [d for d in zip(q.get("open") or [], q.get("high") or [], q.get("low") or [], q.get("close") or [], q.get("volume") or []) if d[3] is not None]
-    if len(days) < 2:
-        return None
-    o, h, l, c, v = days[-1]
-    volumes = [d[4] or 0 for d in days[-64:-1]]                 # about three months
-    dated = [(t, c) for t, c in zip(res.get("timestamp") or [], q.get("close") or []) if c is not None]
-    last = meta.get("regularMarketPrice") or c
-    since = dated[-1][0] - 365 * 86400
-    local = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t + (meta.get("gmtoffset") or 0)))        # the exchange's own date
-    year = [(d[1], d[2]) for d, (t, _) in zip(days, dated) if t > since and d[1] and d[2]] or [(last, last)]
-    return {"symbol": symbol, "name": meta.get("longName") or meta.get("shortName") or "", "currency": meta.get("currency") or "",
-            "decimals": meta.get("priceHint", 2), "last": last, "prev": days[-2][3],
-            "year_low": min(x[1] for x in year), "year_high": max(x[0] for x in year), "changes": period_changes([(local(t), c) for t, c in dated], last),
-            "open": o, "high": h, "low": l, "volume": v or 0, "avg_volume": sum(volumes) / len(volumes),
-            "spark": [d[3] for d in days[-30:]], "ext": cached(("ext", symbol), 30, lambda: ext_quote(symbol))}
+    with ThreadPoolExecutor(1) as pool:                        # the price outside regular hours is asked for while the history is read
+        ahead = pool.submit(cached, ("ext", symbol), 30, lambda: ext_quote(symbol))
+        try:
+            res = fetch(chart_path(symbol), {"interval": "1d", "range": "2y"})["chart"]["result"][0]
+        except Exception:
+            return None
+        meta, q = res["meta"], res["indicators"]["quote"][0]
+        days = [d for d in zip(q.get("open") or [], q.get("high") or [], q.get("low") or [], q.get("close") or [], q.get("volume") or []) if d[3] is not None]
+        if len(days) < 2:
+            return None
+        o, h, l, c, v = days[-1]
+        volumes = [d[4] or 0 for d in days[-64:-1]]                 # about three months
+        dated = [(t, c) for t, c in zip(res.get("timestamp") or [], q.get("close") or []) if c is not None]
+        last = meta.get("regularMarketPrice") or c
+        since = dated[-1][0] - 365 * 86400
+        local = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t + (meta.get("gmtoffset") or 0)))        # the exchange's own date
+        year = [(d[1], d[2]) for d, (t, _) in zip(days, dated) if t > since and d[1] and d[2]] or [(last, last)]
+        return {"symbol": symbol, "name": meta.get("longName") or meta.get("shortName") or "", "currency": meta.get("currency") or "",
+                "decimals": meta.get("priceHint", 2), "last": last, "prev": days[-2][3],
+                "year_low": min(x[1] for x in year), "year_high": max(x[0] for x in year), "changes": period_changes([(local(t), c) for t, c in dated], last),
+                "open": o, "high": h, "low": l, "volume": v or 0, "avg_volume": sum(volumes) / len(volumes),
+                "spark": [d[3] for d in days[-30:]], "ext": ahead.result()}
 
 
 def chart(symbol, interval, recent=False, ext=False):
@@ -391,12 +413,17 @@ def traded_at(meta, stamps):
     return stamps[-1] if at and stamps and 0 <= at - stamps[-1] < 20 * 3600 else at
 
 
+def five_days(symbol):
+    """The last five daily bars. Never kept: quote() and last_close() ask for the same, so those who ask at once share one request."""
+    return cached(("5d", symbol), 0, lambda: fetch(chart_path(symbol), {"range": "5d", "interval": "1d"})["chart"]["result"][0])
+
+
 def quote(symbol):
     try:
         if symbol.endswith(FUND):
             navs = navs_of(symbol)
             return moved({"price": navs[-1][1], "prev": navs[-2][1] if len(navs) > 1 else None, "decimals": 4, "currency": "THB"})
-        res = fetch(chart_path(symbol), {"range": "5d", "interval": "1d"})["chart"]["result"][0]
+        res = five_days(symbol)
         meta = res["meta"]
         day = lambda ts: (ts + (meta.get("gmtoffset") or 0)) // 86400
         closes = [(day(t), c) for t, c in zip(res.get("timestamp") or [], res["indicators"]["quote"][0].get("close") or []) if c is not None]
@@ -519,7 +546,6 @@ def load_desk(indexes):
     # Of at least a year, however young the ledger is: the low and the high of a holding, and the income it is expected to bring, are of the last year.
     start = min(int(time.mktime(time.strptime(min(t["date"] for t in trades), "%Y-%m-%d"))) - 10 * 86400, int(time.mktime(today().timetuple())) - 375 * 86400)
     traded = sorted({t["ticker"] for t in trades if t["action"] in ("BUY", "SELL")})
-    us_day = (cached(("ext", "SPY"), 30, lambda: ext_quote("SPY")) or {}).get("day", "")       # the US day now open outside regular hours, if any
 
     def history(symbol):
         if symbol.endswith(FUND):
@@ -536,13 +562,15 @@ def load_desk(indexes):
             hist = {**hist, "closes": {**hist["closes"], **fresh["closes"]}}
         # A US share's day starts with pre-market: that price opens the new day, and after-hours carries the day just closed.
         if hist["currency"] == "USD" and hist["closes"]:
-            ext, last = cached(("ext", symbol), 30, lambda: ext_quote(symbol)), max(hist["closes"])
+            ext = spy.result() if symbol == "SPY" else cached(("ext", symbol), 30, lambda: ext_quote(symbol))
+            last, us_day = max(hist["closes"]), (spy.result() or {}).get("day", "")       # the US day now open outside regular hours, if any
             day = max(ext["day"] if ext else "", us_day)      # nothing traded in it yet: the day is open all the same, flat so far
             if day >= last:
                 hist = {**hist, "closes": {**hist["closes"], day: ext["price"] if ext else hist["closes"][last]}, "session": ext["session"] if ext else None}
         return hist
 
     with ThreadPoolExecutor(8) as pool:
+        spy = pool.submit(cached, ("ext", "SPY"), 30, lambda: ext_quote("SPY"))       # queued before all that waits for it, so it cannot deadlock
         symbols = [*traded, "THB=X", *indexes]
         hist = dict(zip(symbols, pool.map(history, symbols)))
         held = [t for t, shares in engine.open_shares(trades, hist).items() if shares > 1e-6]     # after splits, which the histories carry
@@ -591,15 +619,15 @@ def fair_values(tickers):
 def last_close(code):
     """(price, date) of a company's own share when its last session ended, or None. Unlike quote(), it does not move while the market is open."""
     try:
-        return memos.completed(fetch(chart_path(code), {"range": "5d", "interval": "1d"})["chart"]["result"][0], outside.now())
+        return memos.completed(five_days(code), outside.now())
     except Exception:
         return None
 
 
 def journal_file():
     """The entries of journal.json; none while there is no such file, None when it cannot be read."""
-    path = outside.file("journal.json") or MEMOS / "journal.json"
     try:
+        path = outside.file("journal.json") or MEMOS / "journal.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     except (OSError, ValueError):
         return None

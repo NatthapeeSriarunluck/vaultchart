@@ -1,4 +1,8 @@
 """Checks the comparison of the Sheet's Webull trades with Webull's own list of positions."""
+import logging
+import sys
+from types import ModuleType, SimpleNamespace
+
 from scripts.charts import webull
 from scripts.charts.portfolio import restated
 from scripts.charts.webull import balance_rows, cash_rows, check, compare, sheet_symbol
@@ -60,3 +64,42 @@ def test_cash_rows_log_today_and_fall_back_to_the_log_when_webull_is_unreachable
     monkeypatch.setattr(webull, "fetch", offline)
     rows, live = cash_rows("key", "secret", "2026-01-02")
     assert not live and [r["date"] for r in rows] == ["2026-01-01", "2026-01-01"]                        # yesterday's reading still stands
+
+
+def test_reading_again_adds_no_more_sdk_log_handlers(tmp_path, monkeypatch):
+    """The SDK is faked: its TradeClient sets up logging the way webull-openapi-python-sdk 3.1.3 does."""
+    log = logging.getLogger("webull.core")
+    monkeypatch.setattr(log, "handlers", [logging.NullHandler()])          # as importing the SDK leaves it
+
+    class ApiClient:
+        def __init__(self, *a, **k):
+            self._stream_logger_set = self._file_logger_set = None
+
+        def add_endpoint(self, *a):
+            pass
+
+        set_token_dir = add_endpoint
+
+    def answer(body):
+        return lambda *a: SimpleNamespace(status_code=200, json=lambda: body)
+
+    def trade_client(client):
+        if not client._stream_logger_set and not client._file_logger_set:
+            log.addHandler(logging.StreamHandler())
+            log.addHandler(logging.FileHandler(tmp_path / "sdk.log", delay=True))
+        return SimpleNamespace(account_v2=SimpleNamespace(get_account_list=answer([{"account_id": "1"}]),
+                                                          get_account_balance=answer({}), get_account_position=answer([])))
+
+    for name, attrs in {"webull": {}, "webull.core": {}, "webull.core.client": {"ApiClient": ApiClient},
+                        "webull.trade": {}, "webull.trade.trade_client": {"TradeClient": trade_client}}.items():
+        module = ModuleType(name)
+        module.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(webull.outside, "fixture", None)
+    monkeypatch.setattr(webull, "TOKEN_DIR", tmp_path / "token")
+
+    counts = []
+    for _ in range(3):
+        webull.fetch("key", "secret")
+        counts.append(len(log.handlers))
+    assert counts == [3, 3, 3]                                              # the first read still sets both up

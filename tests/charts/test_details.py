@@ -1,6 +1,7 @@
 """/api/details: what Yahoo says of a company, and the difference between what it does not know and what could not be read. Everything here is invented."""
 import io
 import json
+import threading
 import urllib.error
 
 import pytest
@@ -50,3 +51,21 @@ def test_a_symbol_that_yahoo_does_not_know_was_read_and_has_nothing(yahoo):
 def test_an_answer_that_did_not_come_is_said_to_be_partial(yahoo, wrong):
     yahoo["says"] = wrong
     assert details.details("AAA")["partial"] is True
+
+
+def test_the_three_sources_are_read_side_by_side(monkeypatch):
+    together = threading.Barrier(3, timeout=5)      # no answer is given until all three have been asked
+    ratios = "<table><tr><td>PE Ratio</td>" + "<td>10</td>" * 9 + "</tr></table>"
+    news = {"news": [{"title": "Invented news", "link": "https://invented", "relatedTickers": ["AAA"]}]}
+
+    def get(opener, url):
+        together.wait()
+        if "quoteSummary" in url:
+            return json.dumps({"quoteSummary": {"result": [FULL], "error": None}})
+        return ratios if "stockanalysis" in url else json.dumps(news)
+
+    monkeypatch.setattr(details, "_get", get)
+    monkeypatch.setattr(details, "_open_session", lambda: (None, "crumb"))
+    a = details.details("AAA")
+    assert "partial" not in a
+    assert (a["name"], [v["now"] for v in a["valuation"]], [n["title"] for n in a["news"]]) == ("Invented Inc.", [10.0], ["Invented news"])

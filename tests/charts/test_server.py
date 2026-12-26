@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -102,6 +104,46 @@ def test_without_an_address_the_sync_says_which_setting_is_missing(monkeypatch):
     monkeypatch.setattr("scripts.charts.holdings.env", lambda name: "")
     monkeypatch.setitem(server._sync, "at", 0.0)
     assert "SHEET_CSV_URL" in server.sync_sheet(force=True)["error"]
+
+
+def two_tabs(live, monkeypatch, read):
+    """A portfolios tab beside the trades Sheet. read(name, text) is what each address does when asked for name."""
+    texts = {"ledger.csv": "Date,Ticker,Action,Shares,Price,Commission,Currency,Note\n2026-05-18,AAA.BK,Buy,10,10,0,THB,\n",
+             "portfolios.csv": "Ticker,Portfolio\nAAA.BK,Growth\n"}
+
+    def answer(request, *a, **k):
+        name = request.full_url.rsplit("/", 1)[-1]
+        return io.BytesIO(read(name, texts[name]).encode())
+
+    monkeypatch.setattr(live.server, "env", lambda key: "https://sheet.invented/portfolios.csv")
+    monkeypatch.setattr(live.server.urllib.request, "urlopen", answer)
+
+
+def test_the_two_tabs_of_the_sheet_are_read_at_the_same_time(live, monkeypatch):
+    both = threading.Barrier(2, timeout=5)               # neither read goes on until the other has started
+
+    def read(name, text):
+        both.wait()
+        return text
+
+    two_tabs(live, monkeypatch, read)
+    assert live.server.sync_sheet(True)["ok"]
+    assert live.server._tab["listed"] == {"AAA.BK": "Growth"} and live.server._tab["error"] == ""
+
+
+@pytest.mark.parametrize("broken", ["ledger.csv", "portfolios.csv"])
+def test_one_tab_that_fails_does_not_stop_the_other(live, monkeypatch, broken):
+    def read(name, text):
+        if name == broken:
+            raise OSError("no network")
+        return text
+
+    two_tabs(live, monkeypatch, read)
+    state, tab = live.server.sync_sheet(True), live.server._tab
+    if broken == "ledger.csv":
+        assert state["ok"] is False and "no network" in state["error"] and tab["listed"] == {"AAA.BK": "Growth"}
+    else:
+        assert state["ok"] and state["trades"] == 1 and "no network" in tab["error"]
 
 
 def test_ledger_reader_understands_cash_rows_and_times(tmp_path):
@@ -256,6 +298,18 @@ def test_a_watchlist_line_carries_every_change_the_list_shows():
     assert out["from_high"] == -0.25 and out["spark_change"] == pytest.approx(0.2)      # 90 / 120 - 1, and 90 / 75 - 1
     assert server.watched({**row, "last": 130.0})["from_high"] == 0.0                   # never above its own high
     assert server.watched(None) is None
+
+
+def test_a_watchlist_line_asks_for_its_history_and_its_price_outside_regular_hours_at_once(monkeypatch):
+    import scripts.charts.__main__ as server
+    both = threading.Barrier(2, timeout=5)              # opens only when the two requests are waiting at the same time
+    bars = {name: [10.0, 11.0] for name in ("open", "high", "low", "close", "volume")}
+    history = {"chart": {"result": [{"meta": {}, "timestamp": [86400, 2 * 86400], "indicators": {"quote": [bars]}}]}}
+    monkeypatch.setattr(server, "_cache", {})
+    monkeypatch.setattr(server, "fetch", lambda *a, **k: both.wait() is not None and history)
+    monkeypatch.setattr(server, "ext_quote", lambda symbol: both.wait() is not None and {"price": 12.0})
+    row = server.watch_row("AAA")
+    assert row and (row["last"], row["ext"]) == (11.0, {"price": 12.0})
 
 
 def stamp(day):
@@ -490,6 +544,17 @@ def test_the_price_after_hours_replaces_the_close_of_the_day_it_belongs_to(live,
     assert (row["price"]["value"], row["session"]) == (12.0, "post")
 
 
+def test_spys_session_is_asked_for_once_a_load_and_no_history_waits_for_it(live, monkeypatch):
+    server, asked, read = one_holding(live), [], threading.Event()
+    real = server.cached
+    monkeypatch.setattr(server, "cached", lambda key, ttl, fn: fn() if key == ("ext", "SPY") else real(key, ttl, fn))       # so a second ask would be seen
+    monkeypatch.setattr(server, "daily", lambda symbol, params: read.set() or {"currency": "USD", "closes": {"2026-05-18": 10.0}, "splits": [], "divs": []})
+    monkeypatch.setattr(server, "ext_quote", lambda symbol: asked.append((symbol, read.wait(5))) if symbol == "SPY" else None)
+    assert server.sync_sheet(True)["ok"]
+    server.load_desk(("SPY", "QQQ"))
+    assert asked == [("SPY", True)]                     # True: a history was read while SPY's answer was still out
+
+
 def test_a_failed_reading_of_the_sheet_shows_although_no_figure_changed(live, monkeypatch):
     server = one_holding(live)
     before = server.portfolio_route("/api/portfolio", {})
@@ -541,3 +606,44 @@ def test_a_memo_file_that_is_not_there_has_no_time(live, monkeypatch):
     monkeypatch.setattr(server, "load_memos", lambda path: {"as_of": "2026-05-18", "stocks": {}})
     server._desk["at"] = 0.0
     assert source()["ok"] and source()["at"] == server._desk["at"] > 0
+
+
+def at_once(*asks):
+    """Run each ask on its own thread; what each got, or the error it raised."""
+    got = [None] * len(asks)
+
+    def run(i):
+        try:
+            got[i] = asks[i]()
+        except Exception as e:
+            got[i] = e
+    threads = [threading.Thread(target=run, args=(i,), daemon=True) for i in range(len(asks))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    return got
+
+
+def test_threads_that_miss_together_share_one_lookup_and_its_error(monkeypatch):
+    import scripts.charts.__main__ as server
+    monkeypatch.setattr(server, "_cache", {})
+    calls = []
+
+    def slow(answer):
+        calls.append(answer)
+        time.sleep(0.2)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    assert at_once(*[lambda: server.cached("k", 10, lambda: slow(7))] * 8) == [7] * 8 and calls == [7]
+    failed = OSError("no network")
+    assert at_once(*[lambda: server.cached("e", 10, lambda: slow(failed))] * 8) == [failed] * 8 and calls == [7, failed]
+    assert server.cached("e", 10, lambda: slow(8)) == 8                # the error is not kept
+
+
+def test_different_keys_do_not_wait_on_each_other(monkeypatch):
+    import scripts.charts.__main__ as server
+    monkeypatch.setattr(server, "_cache", {})
+    both = threading.Barrier(2, timeout=2)                             # passes only while both lookups are running
+    assert sorted(at_once(*(lambda k=k: server.cached(k, 10, lambda: both.wait()) for k in "ab"))) == [0, 1]
