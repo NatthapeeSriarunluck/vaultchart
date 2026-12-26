@@ -373,7 +373,7 @@ test.describe('the prices', () => {
     await expect(main(page).getByRole('alert')).toHaveCount(0);
   });
 
-  test('of a hundred symbols are all there, asked for in parts, and another company is chosen at once', async ({ page }) => {
+  test('of a hundred symbols are all there, asked for in parts, and another company is chosen at once', { tag: '@alone' }, async ({ page }) => {      // it times a click
     const many = Array.from({ length: 100 }, (_, i) => `S${i}`), KO = (await (await page.request.get(`${MAIN}/api/watch?symbols=KO`)).json()).KO, asked: number[] = [];
     await setStored(page, { watch: many });
     await page.route(isWatch, route => {

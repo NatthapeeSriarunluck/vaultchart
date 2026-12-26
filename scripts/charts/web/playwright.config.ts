@@ -6,7 +6,7 @@ export default defineConfig({
   testDir: 'tests/browser',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  workers: process.env.CI ? 2 : 4,
+  workers: 4,
   timeout: 60_000,
   expect: { timeout: 15_000 },
   outputDir: 'test-results',
@@ -14,7 +14,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.VC_MAIN,
     browserName: 'chromium',
-    channel: process.env.CI ? undefined : 'chrome',      // CI installs its own Chromium; elsewhere use the installed Chrome
+    channel: process.env.CI ? 'chromium' : 'chrome',      // CI installs its own Chromium, all of it: the small one made for tests measures text otherwise, and four tests failed on that. Elsewhere use the installed Chrome
     viewport: { width: 1440, height: 900 },
     colorScheme: 'light',
     locale: 'en-US',

@@ -6,8 +6,8 @@
 
 /* Stands in for Newsreader until it is here, and is as wide and as high, so that its arrival moves nothing. Worked out from the two font files:
    the sentence of Home and the titles are 97.53 em wide in Newsreader 400 and 101.02 em in Georgia, 0.9655 of it. Newsreader's line goes from
-   0.735 em above to 0.265 em below; the size above scales these as well, so they are divided by it. Gelasio has Georgia's widths, for Linux. */
-@font-face { font-family: "Newsreader stand-in"; src: local("Georgia"), local("Gelasio"); size-adjust: 96.55%; ascent-override: 76.13%; descent-override: 27.45%; line-gap-override: 0%; }
+   0.735 em above to 0.265 em below; the size above scales these as well, so they are divided by it. Gelasio has Georgia's widths, for Linux, where a font goes by its full name. */
+@font-face { font-family: "Newsreader stand-in"; src: local("Georgia"), local("Gelasio"), local("Gelasio Regular"); size-adjust: 96.55%; ascent-override: 76.13%; descent-override: 27.45%; line-gap-override: 0%; }
 
 [data-theme="light"] body { color-scheme: light; }
 
