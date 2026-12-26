@@ -1,4 +1,4 @@
-// Holdings: what is held now, as a table in six sets of columns, as bars and as a map (docs/vaultchart/spec.md, 8.5).
+// Holdings: what is held now, as a table in six sets of columns, as bars, as a map and as a ring (docs/vaultchart/spec.md, 8.5).
 import type { ReactNode } from 'react';
 import { Link, useChoice } from '../../app/place';
 import type { FairValue, HoldingPeriod } from '../../data/api';
@@ -14,8 +14,10 @@ import { Csv, type PageProps } from '../parts';
 import { CASH, SETS, columns, holdingRows, type SetName } from './columns';
 import { HoldingBars } from './HoldingBars';
 import { HoldingMap } from './HoldingMap';
+import { HoldingPie } from './HoldingPie';
+import { SavePie } from './SavePie';
 
-const VIEWS = [['table', 'Table'], ['bars', 'Bars'], ['map', 'Map']] as const;
+const VIEWS = [['table', 'Table'], ['bars', 'Bars'], ['map', 'Map'], ['pie', 'Pie']] as const;
 export const HOLDING_PERIODS = (['1D', ...PERIODS] as const).map(p => [p, p === 'ALL' ? 'All' : p] as const);
 const NOTES: Partial<Record<SetName, string>> = {
   overview: 'Unrealized gain is over what the shares held now cost: the simple return, all time. Against the index is the total gain less that of the same money in the S&P 500, and that gap over everything ever spent on the holding.',
@@ -33,9 +35,9 @@ export function Table({ D }: PageProps) {
   const views = <Seg label="View" items={VIEWS} value={view} onChange={setView} />;
   if (!D.holdings.length) return <div className={PAGE}><EmptyState action={<Link to="/holdings/closed" className={BTN}>Open what was sold</Link>}>Nothing is held now.</EmptyState></div>;
   return <section aria-label="Holdings" className={cx(PAGE, 'gap-4')}>
-    <Row>{views}{view === 'table' ? <Seg label="Columns" items={SETS} value={set} onChange={setSet} /> : <Seg label="Period" items={HOLDING_PERIODS} value={period} onChange={setPeriod} />}
-      <span className="ml-auto flex gap-2"><Link to="/plan" className={BTN}>Rebalance</Link><Csv name={`positions-${D.as_of}.csv`} rows={() => file(D)} /></span></Row>
-    {view === 'bars' ? <HoldingBars D={D} period={period} /> : view === 'map' ? <HoldingMap D={D} period={period} /> : <div>
+    <Row>{views}{view === 'table' ? <Seg label="Columns" items={SETS} value={set} onChange={setSet} /> : view !== 'pie' && <Seg label="Period" items={HOLDING_PERIODS} value={period} onChange={setPeriod} />}
+      <span className="ml-auto flex flex-wrap justify-end gap-2">{view === 'pie' && <SavePie D={D} />}<Link to="/plan" className={BTN}>Rebalance</Link><Csv name={`positions-${D.as_of}.csv`} rows={() => file(D)} /></span></Row>
+    {view === 'bars' ? <HoldingBars D={D} period={period} /> : view === 'map' ? <HoldingMap D={D} period={period} /> : view === 'pie' ? <HoldingPie D={D} /> : <div>
       {set === 'valuation' && <Covered F={D.fair} />}
       <Rows main name="Holdings" cols={columns(D)[set]} rows={holdingRows(D)} rowKey={r => r.ticker} order={order} usual={set === 'gain' || set === 'price' ? '-weight' : '-value'} foot={FOOT[set] ?? 'Total'} opens={r => r.ticker !== CASH} />
       {NOTES[set] && <p className="m-0 mt-4 max-w-[84ch] text-note text-dim">{NOTES[set]}{(set === 'gain' || set === 'detail') && ` ${left(D)}`}</p>}</div>}
