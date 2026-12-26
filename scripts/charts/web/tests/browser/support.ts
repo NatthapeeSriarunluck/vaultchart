@@ -20,13 +20,17 @@ const fixClock = async (page: Page, site: string) => page.clock.setFixedTime((aw
 type Traffic = { waiting: Set<Request>; asked: number; quiet: boolean };
 const traffic = new WeakMap<Page, Traffic>();
 function listen(context: BrowserContext) {
-  const of = (request: Request) => { const page = request.frame().page(); if (!traffic.has(page)) traffic.set(page, { waiting: new Set(), asked: 0, quiet: false }); return traffic.get(page)!; };
+  // The first request of a new tab comes before the tab has a frame, and asking for it is an error. That page is loaded only after it, so nothing is missed.
+  const frameOf = (request: Request) => { try { return request.frame(); } catch { return undefined; } };
+  const of = (page: Page) => { if (!traffic.has(page)) traffic.set(page, { waiting: new Set(), asked: 0, quiet: false }); return traffic.get(page)!; };
   context.on('request', request => {
-    const t = of(request);
-    if (request.isNavigationRequest() && request.frame() === request.frame().page().mainFrame()) { t.waiting.clear(); t.quiet = false; }
+    const frame = frameOf(request);
+    if (!frame) return;
+    const t = of(frame.page());
+    if (request.isNavigationRequest() && frame === frame.page().mainFrame()) { t.waiting.clear(); t.quiet = false; }
     t.waiting.add(request); t.asked++;
   });
-  const over = (request: Request) => { of(request).waiting.delete(request); };
+  const over = (request: Request) => { const frame = frameOf(request); if (frame) of(frame.page()).waiting.delete(request); };
   context.on('requestfinished', over);
   context.on('requestfailed', over);
 }
