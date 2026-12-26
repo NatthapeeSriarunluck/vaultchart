@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { Currency } from '../data/api';
 import { SLOW, signOut, turn, useAnswer } from '../data/client';
 import type { Portfolio } from '../data/scope';
-import { inWords, told } from '../figures/format';
+import { MONTHS, day as dayOf, inWords, told } from '../figures/format';
 import { ICON, ON, Seg, BTN } from '../ds/Button';
 import { Menu } from '../ds/Menu';
 import { Popover } from '../ds/Popover';
@@ -51,11 +51,11 @@ export function ThemeButton({ className = ICON, children }: { className?: string
 
 // ----- how fresh the figures are -----
 const ago = (t: number) => { const min = Math.max(0, Math.floor((Date.now() / 1000 - t) / 60)), days = Math.floor(min / 1440); return min < 1 ? 'just now' : min < 60 ? `${min} min ago` : days < 1 ? `${Math.floor(min / 60)} h ago` : `${days} ${days === 1 ? 'day' : 'days'} ago`; };
-const day = (iso: string) => iso && new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const day = (iso: string) => iso && dayOf(iso);
 /** Its day when that is not today, and its year when that is not this one. */
 const dated = (ms: number, time: string) => {
   const then = new Date(ms), now = new Date();
-  return then.toDateString() === now.toDateString() ? time : `${then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: then.getFullYear() === now.getFullYear() ? undefined : 'numeric' })}, ${time}`;
+  return then.toDateString() === now.toDateString() ? time : `${then.getDate()} ${MONTHS[then.getMonth()]}${then.getFullYear() === now.getFullYear() ? '' : ` ${then.getFullYear()}`}, ${time}`;
 };
 /** When figures came, in short: 14:02, or 21 Dec, 14:02. */
 export const moment = (ms: number) => dated(ms, new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
@@ -79,7 +79,7 @@ export function Freshness({ D, error, at, saved, syncing, sync }: Fresh) {
         <div>Trades from the holdings Sheet up to {day(sheet.latest_trade)}, {sheet.at ? `read at ${moment(sheet.at * 1000)}` : `read ${day(sheet.read_on)}`}. It is read again every five minutes.</div>
         <div>Prices may be delayed. 1 USD = {D.usdthb.toFixed(2)} THB.</div>
         {at > 0 && <div>Figures updated {moment(at)}.</div>}</div>}
-      <button className={cx(BTN, 'md:hidden max-md:min-h-11')} aria-disabled={syncing} onClick={sync}>{syncing ? 'Reading…' : 'Read the Sheet again'}</button>
+      <button className={cx(BTN, 'md:hidden')} aria-disabled={syncing} onClick={sync}>{syncing ? 'Reading…' : 'Read the Sheet again'}</button>
     </Menu>
     <button className={cx(ICON, 'max-md:hidden')} aria-disabled={syncing} onClick={sync} aria-label="Read the Sheet again" title="Read the trades Sheet again now">
       <span className={cx('flex', syncing && 'animate-spin motion-reduce:animate-none')}><Icon><path d="M16 10a6 6 0 1 1-1.8-4.3M16.5 3v3.5H13" /></Icon></span></button>
@@ -101,12 +101,12 @@ export function AccountSettings({ list, review }: { list: () => void; review?: s
   const [basis, setBasis] = useBasis(), [keys, setKeys] = useKeys(), account = useAccount();
   useEffect(() => turn({ basis: basis === 'fifo' ? 'average' : 'fifo' }, true), []);      // eslint-disable-line react-hooks/exhaustive-deps -- once, when it opens
   return <>
-    {review && <Link to={yearPath(review)} className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>Year in review {review}</Link>}
+    {review && <Link to={yearPath(review)} className={BTN}>Year in review {review}</Link>}
     <Setting name="Cost basis" note="Which purchase a sale is matched against. The total gain is the same either way.">
       <Seg label="Cost basis" items={[['average', 'Average'], ['fifo', 'First in, first out']] as const} value={basis} onChange={setBasis} /></Setting>
     <label className="flex items-center gap-2 text-[13px] max-md:min-h-11"><input type="checkbox" checked={keys} onChange={e => setKeys(e.target.checked)} /> Single-key shortcuts</label>
-    <button className={cx(BTN, 'text-left max-md:min-h-11')} onClick={list}>Keyboard shortcuts</button>
-    {account && <div className="grid gap-2 border-t border-line pt-3 text-[12.5px] text-dim">Signed in as {account}<a href="/auth/logout" onClick={signOut} className={cx(BTN, 'max-md:min-h-11')}>Sign out</a></div>}
+    <button className={cx(BTN, 'text-left')} onClick={list}>Keyboard shortcuts</button>
+    {account && <div className="grid gap-2 border-t border-line pt-3 text-[12.5px] text-dim">Signed in as {account}<a href="/auth/logout" onClick={signOut} className={BTN}>Sign out</a></div>}
   </>;
 }
 export function Account({ list, review }: { list: () => void; review?: string }) {

@@ -15,7 +15,7 @@ import { ByMonth, EachHolding } from './income/Tables';
 
 export function Income({ D }: PageProps) {
   const I = D.income, whole = D.portfolio === TOTAL;
-  if (!I.rows.length && !I.bars.M.length) return <div className={PAGE}><EmptyState action={whole ? <Link to="/holdings" className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>See the holdings</Link> : <Btn onClick={() => pickPortfolio(TOTAL)}>Show the Total</Btn>}>
+  if (!I.rows.length && !I.bars.M.length) return <div className={PAGE}><EmptyState action={whole ? <Link to="/holdings" className={BTN}>See the holdings</Link> : <Btn onClick={() => pickPortfolio(TOTAL)}>Show the Total</Btn>}>
     No income in {D.portfolio}: none of its holdings paid a dividend in the last twelve months, and none is recorded in the Sheet.</EmptyState></div>;
   return <div className={cx(PAGE, SPACED)}>
     {I.rows.length ? <header>
@@ -26,7 +26,7 @@ export function Income({ D }: PageProps) {
         <Figure id="F135" label="A month, on average" v={I.monthly} as="money" size="l" scope="a twelfth of the year" />
         <Figure id="F136" label="A day, on average" v={I.daily} as="money2" size="l" scope="the year divided by its days" />
       </div></header>
-      : <EmptyState action={<Link to="/holdings" className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>See the holdings</Link>}>Nothing is projected: none of the holdings of now paid a dividend in the last twelve months. What was received before is below.</EmptyState>}
+      : <EmptyState action={<Link to="/holdings" className={BTN}>See the holdings</Link>}>Nothing is projected: none of the holdings of now paid a dividend in the last twelve months. What was received before is below.</EmptyState>}
     {I.rows.length > 0 && <Calendar D={D} />}
     <PaidBars D={D} />
     {I.rows.length > 0 && <><Payers rows={I.rows} /><ByMonth income={I} today={D.as_of} /><EachHolding rows={I.rows} /></>}

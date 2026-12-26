@@ -33,7 +33,7 @@ export function Attention({ all }: { all?: boolean }) {
       {!all && A.more > 0 && <Link to={REVIEWS} className="mt-2 inline-flex min-h-6 items-center text-[13px] text-acc max-md:mt-0 max-md:min-h-11 max-md:min-w-11">{A.more} more</Link>}
       {A.lines.length > 0 && !(all && saved && !error) && <ul className="m-0 mt-4 grid list-none gap-1.5 border-t border-line p-0 pt-4 text-[13px] leading-relaxed text-dim">{A.lines.map(line => <li key={line.text}>{line.text}{line.kind === 'data' && <> <Link to="/ledger/health" className="text-acc underline underline-offset-2">Open Data health</Link></>}</li>)}</ul>}
     </>}
-    {all && error && !above && <button className={cx(BTN, 'mt-4 max-md:min-h-11')} onClick={retry}>Retry</button>}
+    {all && error && !above && <button className={cx(BTN, 'mt-4')} onClick={retry}>Retry</button>}
   </Card>;
 }
 

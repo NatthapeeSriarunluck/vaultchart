@@ -85,10 +85,11 @@ def main():
         return sum(shares * price * (rate if currency == "USD" else 1.0) for currency, shares, price in holdings_at(sub, hist, end))
 
     print(f"{'month end':11} {'statement':>13} {'tracker':>13} {'difference':>11}   note")
-    worst = 0.0
+    worst, unread = 0.0, 0
     for s in map(statement, PDFS):
         if not s["end"] or s["close"] is None or not s["fx"]:
             print(f"{s['file']:11} could not be read")
+            unread += 1
             continue
         mine = value(s["end"], s["end"], s["fx"])
         gap, note = mine - s["close"], ""
@@ -116,7 +117,12 @@ def main():
             gap = mine - said[currency]
             worst = max(worst, abs(gap) / said[currency])
             print(f"{currency + ' holdings':11} {said[currency]:13,.2f} {mine:13,.2f} {gap:11,.2f}")
-    print("Every statement reconciles." if worst < 0.001 else f"Largest unexplained difference: {worst:.2%}")
+    if unread:
+        print(f"{unread} of {len(PDFS)} statements could not be read, so they were not compared.")
+    if worst >= 0.001:
+        print(f"Largest unexplained difference: {worst:.2%}")
+    elif unread < len(PDFS) or dime:
+        print("Every other statement reconciles." if unread else "Every statement reconciles.")
 
 
 if __name__ == "__main__":

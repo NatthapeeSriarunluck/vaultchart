@@ -4,9 +4,8 @@ import { moment } from '../app/Controls';
 import { SLOW, retry } from '../data/client';
 import { told } from '../figures/format';
 import { BTN } from '../ds/Button';
-import { cx } from '../ds/cx';
 
-const Retry = () => <button className={cx(BTN, 'max-md:min-h-11')} onClick={retry}>Retry</button>;
+const Retry = () => <button className={BTN} onClick={retry}>Retry</button>;
 export const Failed = ({ error }: { error: string }) => <div role="alert" className="grid justify-items-start gap-4 text-body text-text">{told(error)}<Retry /></div>;
 /** The bar over the page says already that newer figures could not be read, so a part of the page does not say it again. */
 export const LateAbove = createContext(false);

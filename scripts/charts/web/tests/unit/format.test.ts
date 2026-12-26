@@ -1,6 +1,6 @@
 // How a number of shares, or an amount beside its currency, is written.
 import { afterEach, expect, test, vi } from 'vitest';
-import { DOTS, amount, grouped, hideAmounts, write } from '../../src/figures/format';
+import { DOTS, amount, formats, grouped, hideAmounts, write } from '../../src/figures/format';
 
 afterEach(() => hideAmounts(false));
 
@@ -27,4 +27,8 @@ test('a format is made once, not for each number', () => {
     for (let v = 0; v < 50; v++) write(v / 7, 'pct', 'THB');
     expect([slow.mock.calls.length, make.mock.calls.length]).toEqual([0, 0]);
   } finally { slow.mockRestore(); make.mockRestore(); }
+});
+
+test('an amount in short takes the next unit when it rounds up to it', () => {
+  expect([999, 999.6, 999_400, 999_600, 1_000_000, 999_600_000].map(v => formats('USD').compact(v))).toEqual(['$999', '$1.0K', '$999K', '$1.0M', '$1.0M', '$1.0B']);
 });

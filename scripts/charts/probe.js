@@ -4,7 +4,7 @@
 // It loads the pages in hidden frames and changes nothing (the theme and the chart you had are put back). The examples it
 // returns name elements by tag and class, never by the figures they show.
 window.vcProbe = (async () => {
-  const PAGES = ['/', '/reviews/calendar', '/holdings', '/holdings/allocation', '/holdings/closed', '/performance', '/performance/risk', '/performance/income', '/performance/purchases',
+  const PAGES = ['/', '/reviews', '/reviews/all', '/reviews/calendar', '/holdings', '/holdings/allocation', '/holdings/closed', '/performance', '/performance/risk', '/performance/income', '/performance/purchases', '/performance/decisions',
     '/plan', '/plan/goal', '/markets', '/markets/chart/SPY', '/ledger', '/ledger/health', '/ledger/method'], WIDTHS = [1440, 390], THEMES = ['light', 'dark'];
   const wait = ms => new Promise(done => setTimeout(done, ms));
   const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });

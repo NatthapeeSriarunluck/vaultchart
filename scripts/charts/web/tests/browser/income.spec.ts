@@ -257,26 +257,28 @@ test('on a phone the grid of months scrolls by itself, and the holdings are card
   expect(await values(page, 'Each holding', 'F151')).toEqual(down(await values(page, 'Each holding', 'F151')));
 });
 
-for (const look of ['dark', 'light'] as const) test(`with a short history and one payment to come the page is whole, in the ${look} look`, async ({ page }) => {
-  await setStored(page, { look });
-  await given(page, income => {
-    if (!income.calendar.length) return income;      // of a portfolio without any
-    const { date, ticker, amount } = income.calendar.at(-1)!, month = date.slice(0, 7), only = (all: IncomeBar[]) => all.slice(-1).map(b => ({ ...b, projected: amount }));
-    return { ...income, annual: amount, calendar: [{ date, ticker, amount }], rows: income.rows.filter(r => r.ticker === ticker).map(r => ({ ...r, payments: 1, annual: amount, months: { [month]: amount } })),
-      months: income.months.map(m => m.name === month ? m : { ...m, value: { value: 0, estimate: true as const } }), bars: { M: only(income.bars.M), Q: only(income.bars.Q), Y: only(income.bars.Y) } };
+for (const look of ['dark', 'light'] as const) test.describe(look, () => {
+  test.use({ look });
+  test(`with a short history and one payment to come the page is whole, in the ${look} look`, async ({ page }) => {
+    await given(page, income => {
+      if (!income.calendar.length) return income;      // of a portfolio without any
+      const { date, ticker, amount } = income.calendar.at(-1)!, month = date.slice(0, 7), only = (all: IncomeBar[]) => all.slice(-1).map(b => ({ ...b, projected: amount }));
+      return { ...income, annual: amount, calendar: [{ date, ticker, amount }], rows: income.rows.filter(r => r.ticker === ticker).map(r => ({ ...r, payments: 1, annual: amount, months: { [month]: amount } })),
+        months: income.months.map(m => m.name === month ? m : { ...m, value: { value: 0, estimate: true as const } }), bars: { M: only(income.bars.M), Q: only(income.bars.Q), Y: only(income.bars.Y) } };
+    });
+    await open(page, '/performance/income?view=M', SHORT);
+    await expect(part(page, 'Calendar').locator('[data-month]')).toHaveCount(11);
+    await expect(part(page, 'Calendar').locator('[data-fig="F138"]')).toHaveCount(1);
+    await expect(part(page, 'Received and projected').locator('i[data-fig]')).toHaveCount(1);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect.soft(await sideways(page)).toBeLessThanOrEqual(0);
+      expect.soft(await faint(main(page))).toEqual([]);
+      if (width < 720) expect.soft(await small(page)).toEqual([]);
+    }
+    await open(page, '/performance/income?p=ETFs %26 funds', SHORT);
+    await expect(main(page)).toContainText('No income in ETFs & funds');
   });
-  await open(page, '/performance/income?view=M', SHORT);
-  await expect(part(page, 'Calendar').locator('[data-month]')).toHaveCount(11);
-  await expect(part(page, 'Calendar').locator('[data-fig="F138"]')).toHaveCount(1);
-  await expect(part(page, 'Received and projected').locator('i[data-fig]')).toHaveCount(1);
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    expect.soft(await sideways(page)).toBeLessThanOrEqual(0);
-    expect.soft(await faint(main(page))).toEqual([]);
-    if (width < 720) expect.soft(await small(page)).toEqual([]);
-  }
-  await open(page, '/performance/income?p=ETFs %26 funds', SHORT);
-  await expect(main(page)).toContainText('No income in ETFs & funds');
 });
 
 test('on a phone all holdings come to stand in every table, those in view first', async ({ page }) => {

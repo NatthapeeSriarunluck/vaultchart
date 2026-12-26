@@ -18,7 +18,7 @@ import { useSettled } from './settled';
 export function Rebalance({ D }: PageProps) {
   const { base, p } = useScope();
   return D.holdings.length ? <Calculator key={base + p} D={D} />
-    : <div className={PAGE}><EmptyState action={<Link to="/holdings/closed" className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>Open what was sold</Link>}>Nothing is held now, so there is nothing to divide.</EmptyState></div>;
+    : <div className={PAGE}><EmptyState action={<Link to="/holdings/closed" className={BTN}>Open what was sold</Link>}>Nothing is held now, so there is nothing to divide.</EmptyState></div>;
 }
 
 function Calculator({ D }: PageProps) {

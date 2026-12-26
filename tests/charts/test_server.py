@@ -212,6 +212,15 @@ def test_a_cell_that_is_no_number_leaves_out_its_row_alone(tmp_path, cells, colu
     assert data["unused"][0]["row"] == 3 and data["latest_trade"] == "2026-01-04"
 
 
+@pytest.mark.parametrize("action", ["Buy", "Sell"])
+def test_a_row_with_shares_below_zero_is_left_out(tmp_path, action):
+    sheet = tmp_path / "sheet.csv"
+    sheet.write_text(f"Date,Ticker,Action,Shares,Price,Commission,Currency,Note\n2026-01-02,AAA,Buy,10,5,0,THB,\n2026-01-03,AAA,{action},-4,5,0,THB,\n", encoding="utf-8")
+    data, ledger = build(sheet)
+    assert (len(ledger), data["positions"][0]["qty"], data["latest_trade"]) == (1, 10, "2026-01-02")
+    assert "must not be negative" in data["skipped"][0]
+
+
 def test_each_row_of_the_ledger_carries_the_row_it_was_made_from(tmp_path):
     """The Sheet need not be in the order of its dates, and what was typed is kept as it was typed."""
     sheet = tmp_path / "sheet.csv"
@@ -311,6 +320,49 @@ def test_price_bars_leave_the_memory_once_they_expire_and_nothing_else_does(monk
         assert has() - {"s"} == left, later
 
 
+def test_the_watchlist_measures_the_day_from_the_same_close_as_a_quote(monkeypatch):
+    import scripts.charts.__main__ as server
+    day = 86400
+    said = yahoo([2.78, 2.76, None], 2.72, 3 * day + 100, [day, 2 * day, 3 * day])      # the newest close is still empty
+    said["chart"]["result"][0]["indicators"]["quote"][0].update({name: [1.0, 1.0, None] for name in ("open", "high", "low", "volume")})
+    monkeypatch.setattr(server, "_cache", {})
+    monkeypatch.setattr(server, "ext_quote", lambda symbol, ask: None)
+    monkeypatch.setattr(server, "fetch", lambda *a, **k: said)
+    row = server.watch_row("META80.BK")
+    assert (row["last"], row["prev"]) == (2.72, 2.76) == (server.quote("META80.BK")["price"], server.quote("META80.BK")["prev"])
+
+
+def test_an_earnings_date_that_could_not_be_read_is_asked_for_again_in_a_minute(monkeypatch):
+    import scripts.charts.__main__ as server
+    clock, asked, says = [1_770_000_000.0], [], {}
+
+    def finnhub(request, **k):
+        symbol = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)["symbol"][0]
+        asked.append(symbol)
+        if says[symbol] is None:
+            raise TimeoutError("timed out")
+        return io.BytesIO(json.dumps({"earningsCalendar": says[symbol]}).encode())
+
+    for name, value in (("_cache", {}), ("_earnings_errors", {}), ("env", lambda key: "key")):
+        monkeypatch.setattr(server, name, value)
+    monkeypatch.setattr(server.outside, "now", lambda: clock[0])
+    monkeypatch.setattr(server.outside, "open_url", finnhub)
+    says.update(AAA=[{"date": "2026-03-02"}], BBB=None)
+    found = lambda: [e["symbol"] for e in server.earnings_of(("AAA", "BBB"))]
+    assert found() == ["AAA"] and "timed out" in server._earnings_errors["BBB"]
+    clock[0] += 61
+    says["BBB"] = []                                     # it was read, and there is no date
+    assert found() == ["AAA"] and server._earnings_errors == {} and len(asked) == 4
+    clock[0] += 3600
+    assert found() == ["AAA"] and len(asked) == 4        # an answer without a date is kept as long as any other
+
+
+def test_a_symbol_without_bars_has_no_entry_levels(monkeypatch):
+    import scripts.charts.__main__ as server
+    monkeypatch.setattr(server, "price_bars", lambda symbol, interval: [])
+    assert server.entry_levels("AAA") == {"symbol": "AAA", "levels": []}
+
+
 def test_a_quote_carries_its_change_as_money_and_as_a_fraction(monkeypatch):
     import scripts.charts.__main__ as server
     day = 86400
@@ -369,7 +421,7 @@ class Live:
         for module in (holdings, server):
             monkeypatch.setattr(module, "TRADES", tmp_path / "trades.json")
         monkeypatch.setattr(holdings, "OUT", tmp_path / "holdings.json")
-        for name, value in (("_cache", {}), ("_desk", {"at": 0.0, "desk": None, "indexes": ("SPY", "QQQ"), "error": ""}),
+        for name, value in (("_cache", {}), ("_histories", {}), ("_earnings_errors", {}), ("_desk", {"at": 0.0, "desk": None, "indexes": ("SPY", "QQQ"), "error": ""}),
                             ("_sync", {"at": 0.0, "read": 0.0, "ok": None, "error": "", "trades": 0, "changed_at": 0.0}),
                             ("_tab", {"listed": None, "warnings": [], "error": "", "at": 0.0})):
             monkeypatch.setattr(server, name, value)
@@ -866,7 +918,9 @@ def test_no_figure_depends_on_what_the_browser_says_it_saw(cold, monkeypatch, na
     cold.server._cache.clear()
     cold.server._sync.update(at=0.0, read=0.0, ok=None, trades=0, changed_at=0.0)
     cold.server._desk.update(at=0.0, desk=None)
-    assert [cold.get(path) for path in pages] == said and cold.ahead[-1:] != ["AAA.BK"]
+    before = list(cold.asked)
+    assert [cold.get(path) for path in pages] == said
+    assert cold.ahead == before                          # without a word from the browser nothing is asked for before the Sheet has come
 
 
 def test_a_server_that_has_trades_goes_by_them_alone(cold):
@@ -1363,14 +1417,14 @@ def test_data_health_beside_the_main_answer_is_that_of_its_reading_with_the_time
     before = health_says(clock)
     clock.live.newer.clear()
     clock.live.closes.pop("AAA.BK")
-    clock.live.server._cache.pop(next(key for key in clock.live.server._cache if key[:2] == ("hist", "AAA.BK")))        # from now on it has no price
+    clock.live.server._cache.pop(next(key for key in clock.live.server._cache if key[:2] == ("hist", "AAA.BK")))        # from now on its price cannot be read
     clock.now += 80
     with Slowly(clock) as reading:
         got = []
         assert not reading.waits(lambda: got.append(health_says(clock, beside=80)))
         assert got == [before] and before[1]["memos"][1] == began                   # not the time of the reading that is under way
     found, _ = health_says(clock, beside=1)
-    assert "no_price" in found and "no_price" not in before[0] and len(clock.reads) == 2        # with the new figures comes what is wrong with them
+    assert "late" in found and "late" not in before[0] and len(clock.reads) == 2        # with the new figures comes what is wrong with them
 
 
 def test_a_sheet_that_could_not_be_read_a_moment_ago_is_in_data_health_beside_an_older_reading_too(clock, monkeypatch):
@@ -1441,6 +1495,24 @@ def test_pages_of_the_last_reading_and_a_new_reading_at_once_give_whole_answers(
     [t.join(10) for t in threads]
     gc.collect()
     assert not wrong and len(seen) > 3 and seen <= {n * 10 for n in range(1, 14)} and not [desk for desk in gone if desk()]
+
+
+def test_a_failed_reading_of_a_history_keeps_the_one_before_with_its_splits(live, monkeypatch):
+    """Without its history a holding has no splits, so it would show too few shares and another value until the next reading works."""
+    server, clock = live.server, [1_000_000.0]
+    monkeypatch.setattr(server.outside, "now", lambda: clock[0])
+    live.closes["AAA.BK"], live.splits["AAA.BK"] = {"2026-05-04": 40.0, "2026-05-18": 10.0}, [("2026-05-11", 4)]
+    live.rows = ["2026-05-04,AAA.BK,Buy,5,40,0,THB,"]
+    assert server.sync_sheet(True)["ok"]
+    held = lambda: [(h["shares"]["value"], h["value"]["value"]) for h in server.portfolio_route("/api/portfolio", {})["holdings"]]
+    late = lambda: [line for item in server.portfolio_route("/api/health", {})["items"] if item["id"] == "late" for line in item["lines"]]
+    assert (held(), late()) == ([(20, 200)], [])
+    kept = live.closes.pop("AAA.BK")
+    clock[0] += 901                                      # everything kept has expired, and Yahoo does not answer for it now
+    assert held() == [(20, 200)] and late()[0].startswith("AAA.BK: ")
+    live.closes["AAA.BK"] = {**kept, "2026-05-19": 11.0}
+    clock[0] += 61
+    assert (held(), late()) == ([(20, 220)], [])
 
 
 def test_the_chart_page_does_without_an_exchange_rate(live):

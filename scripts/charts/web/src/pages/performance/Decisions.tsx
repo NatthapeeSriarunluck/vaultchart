@@ -31,7 +31,7 @@ export function Decisions({ D }: PageProps) {
 function Decided({ A, D }: { A: DecisionsAnswer; D: PageProps['D'] }) {
   const [period, setPeriod] = useChoice<Period>('r'), [chosen, choose] = useState<{ id: string }>(), start = period === 'ALL' ? undefined : D.periods.find(p => p.id === period)?.start;
   const span = useMemo(() => spanOf(A, start), [A, start]), begins = A.first && span.from < A.first ? A.first : undefined;
-  if (!A.items.length) return <EmptyState action={<Link to="/ledger" className={cx(BTN, 'max-md:min-h-11')}>Open the transactions</Link>}>{A.available ? 'No decisions recorded yet.' : `Nothing has been bought or sold yet, and ${told(A.reason)}.`}</EmptyState>;
+  if (!A.items.length) return <EmptyState action={<Link to="/ledger" className={BTN}>Open the transactions</Link>}>{A.available ? 'No decisions recorded yet.' : `Nothing has been bought or sold yet, and ${told(A.reason)}.`}</EmptyState>;
   return <>
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
       <p className="m-0 max-w-[70ch] text-note text-dim">{A.available ? 'What was bought and sold in every portfolio, beside what the journal says was thought about it.'

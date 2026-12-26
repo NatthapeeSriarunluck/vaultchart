@@ -127,6 +127,11 @@ def test_a_company_held_directly_and_through_a_fund_is_one_line():
     assert (a["funds"][0]["ticker"], value(a["funds"][0]["named"]), a["funds"][0]["count"]) == ("FFF", 0.75, 2)
 
 
+def test_the_other_class_of_a_companys_shares_is_the_company_that_a_fund_names():
+    a = ask({"FFF": {"rows": {"GOOG": ("Alphabet Inc", 0.5)}, "sources": [], "instead": ""}}, {"GOOGL": 600, "FFF": 400})
+    assert [(r["id"], r["ticker"], *line(r)) for r in a["rows"]] == [("GOOG", "GOOGL", 600, 200, 800, 0.8)]
+
+
 def test_a_fund_whose_list_cannot_be_read_stays_closed_and_says_why():
     a = ask({"FFF": {"why": "The list could not be read."}})
     assert [(r["id"], *line(r)) for r in a["rows"]] == [("AAA", 600, 0, 600, 0.6), ("FFF", 400, 0, 400, 0.4)]

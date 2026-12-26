@@ -19,7 +19,7 @@ const biggest = (n: NamedFigure | null, average: Value): Value => n?.value ?? { 
 
 export function Closed({ D }: PageProps) {
   const order = useChoice('sort'), C = D.closed, x = D.closed_stats;
-  if (!C.length) return <div className={PAGE}><EmptyState action={<Link to="/holdings" className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>Open what is held</Link>}>Nothing has been fully sold yet.</EmptyState></div>;
+  if (!C.length) return <div className={PAGE}><EmptyState action={<Link to="/holdings" className={BTN}>Open what is held</Link>}>Nothing has been fully sold yet.</EmptyState></div>;
   const cols: Col<ClosedRow>[] = [
     { top: { k: 'ticker', label: 'Holding', id: 'F111', by: r => r.ticker }, text: true, marked: true, draw: r => <Who r={r} /> },
     { top: { k: 'realized', label: 'Realized gain', id: 'F112', v: r => r.realized.amount, as: 'gain' }, foot: [x.realized.amount] },

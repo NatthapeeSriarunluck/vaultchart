@@ -24,7 +24,7 @@ const AT_ONCE = 100;
 
 export function Purchases({ D }: PageProps) {
   const { data: L, error, at, saved } = useScoped('/api/lots'), filtered = useState(EVERY);      // kept here: the table goes while another currency is on its way
-  if (L && !L.lots.length) return <div className={PAGE}><EmptyState action={<Link to="/ledger" className={cx(BTN, 'max-md:min-h-11')}>Open the transactions</Link>}>Nothing has been bought yet.</EmptyState></div>;
+  if (L && !L.lots.length) return <div className={PAGE}><EmptyState action={<Link to="/ledger" className={BTN}>Open the transactions</Link>}>Nothing has been bought yet.</EmptyState></div>;
   return <div className={cx(PAGE, SPACED)}>
     {error && (L ? <Late error={error} at={at} /> : <Failed error={error} />)}
     {(L || !error) && <Together s={L?.stats} />}

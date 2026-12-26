@@ -34,6 +34,7 @@ const TO_DO: Record<string, ReactNode> = {
   stale: 'It is tried again every five minutes.',
   sheet: 'Check that the Sheet is still shared with anyone who has its link, then press Read the Sheet again, beside the dot at the top.',
   no_price: 'Check how the ticker is spelled in the Sheet. If it is right, its price source has no price for it.',
+  late: 'Nothing to do. It is read again by itself, at most a minute later.',
   old_price: 'Nothing to do if its market was closed. If it stays, check the ticker in the Sheet.',
   unmatched: <>Add the missing purchase to the Sheet, or correct the sale. {rows}</>,
   skipped: <>Correct the row in the Sheet. {rows}</>,

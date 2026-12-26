@@ -5,7 +5,8 @@ FUND = ".BKFUND"
 
 
 def answer(desk, sources, error=""):
-    """desk.health holds what loading found: `skipped` (Sheet rows left out), `tab` (the portfolios tab), `not_assigned`, `webull`.
+    """desk.health holds what loading found: `skipped` (Sheet rows left out), `tab` (the portfolios tab), `not_assigned`,
+    `late` (holdings whose prices are from an earlier reading), `webull`.
     `error`: why the last reading failed, when the desk is from the one before."""
     view, found = desk.view("THB", "average"), desk.health
     book, items = view.book, []
@@ -20,6 +21,7 @@ def answer(desk, sources, error=""):
         add("sheet", "problem", "The Google Sheet could not be read", [f"{desk.sheet['error']}. The figures use the copy read before, with trades up to {desk.sheet['latest_trade']}."])
     unpriced = [h.ticker for h in view.open if book.price(h.ticker, book.last)[1]]
     add("no_price", "problem", "Holdings with no price", [f"{short(t)}: {desk.unpriced.get(t, 'no price was found for it.')} It is valued at your last trade price and shows no daily move." for t in unpriced])
+    add("late", "note", "Prices that could not be read just now", [f"{short(t)}: its figures use the prices read before. It is tried again every minute." for t in found.get("late", [])])
     old = [(h.ticker, book.market.closes[h.ticker].day_of(book.last)) for h in view.open if h.ticker not in unpriced]
     add("old_price", "note", "Prices more than four days old", [f"{short(t)}: the newest price is from {day}." for t, day in old if (date.fromisoformat(book.last) - date.fromisoformat(day)).days > 4])
     add("unmatched", "problem", "Sales with no purchase on record", [f"{short(t)}: {n:g} units were sold with no matching purchase. They are left out of every figure." for t, n in sorted(book.unmatched.items())])

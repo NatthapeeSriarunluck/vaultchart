@@ -119,7 +119,13 @@ def cash_rows(key, secret, today, wait=5):
     """Balance rows from Webull's cash: today's, read now and added to the log, plus every earlier day in the log.
 
     If Webull cannot be reached or is not set up, the rows are the logged days alone (none on a fresh install)."""
-    log = logged()
+    try:
+        log = json.loads(CASH_LOG.read_text(encoding="utf-8"))
+    except OSError:
+        log = {}
+    except ValueError:                              # damaged: kept beside, as its days cannot be read again from Webull
+        CASH_LOG.replace(CASH_LOG.with_suffix(".damaged.json"))
+        log = {}
     try:
         cash = fetch(key, secret, wait)["cash"]
     except Exception:
@@ -127,7 +133,9 @@ def cash_rows(key, secret, today, wait=5):
     reading = {c: cash.get(c, 0.0) for c in dict.fromkeys(CASH_CURRENCIES + tuple(cash))}
     if log.get(today) != reading:
         log[today] = reading
-        CASH_LOG.write_text(json.dumps(log, indent=1, sort_keys=True), encoding="utf-8", newline="\n")
+        tmp = CASH_LOG.with_suffix(".tmp")          # write beside, then swap in, so a crash never leaves half a file
+        tmp.write_text(json.dumps(log, indent=1, sort_keys=True), encoding="utf-8", newline="\n")
+        tmp.replace(CASH_LOG)
     return balance_rows(log), True
 
 

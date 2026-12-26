@@ -40,7 +40,7 @@ def test_the_number_of_browsers_goes_to_playwright_unless_the_caller_chose_one(m
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist/index.html").touch()
     monkeypatch.setattr(browser, "CHARTS", tmp_path)
-    monkeypatch.setattr(browser, "run", lambda extra: given.append(extra) or 0)
+    monkeypatch.setattr(browser, "run", lambda extra, keys: given.append(extra) or 0)
     held = browser.slot
     monkeypatch.setattr(browser, "slot", lambda: held(tmp_path, 0.05))
     browser.main(["home.spec"])

@@ -66,7 +66,7 @@ sites/
 # Vaultchart holdings snapshot: private, rebuilt from the Google Sheet
 scripts/charts/holdings.json
 scripts/charts/trades.json
-scripts/charts/webull_cash.json
+scripts/charts/webull_cash.*
 scripts/charts/.webull/
 
 # Vaultchart frontend: the build output is rebuilt by `npm run build` (and by Vercel on deploy)

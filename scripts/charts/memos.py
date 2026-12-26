@@ -37,7 +37,7 @@ DOUBTS = {"models": "the valuation models could not be read", "price": "the last
           "kind": "the price source of {} did not answer, so it is not known whether a memo is needed"}
 # The Data health items that change a figure on Home: a price, the cash, or trades that are not in it. The other items are about
 # which portfolio a holding is counted in; the Total is the same whatever they say, and each portfolio is named for what is in it.
-ON_HOME = {"stale", "sheet", "no_price", "old_price", "unmatched", "skipped", "currencies", "webull"}
+ON_HOME = {"stale", "sheet", "no_price", "old_price", "late", "unmatched", "skipped", "currencies", "webull"}
 
 
 # ---------- what the answers are made from ----------

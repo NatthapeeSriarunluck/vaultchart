@@ -119,6 +119,9 @@ def build_text(text):
         if action in ("BUY", "SELL") and not qty:
             leave_out(f"a {action.capitalize()} row needs a number of shares.")
             continue
+        if action in ("BUY", "SELL") and qty < 0:
+            leave_out("its Shares must not be negative: the Action says whether it was bought or sold.")
+            continue
         if action != "BALANCE":                     # a balance check is not a trade
             latest = max(latest, row.get("Date", ""))
         # the broker: the Sheet's Broker column, or for rows written before it existed the first word of the note

@@ -39,8 +39,8 @@ export function Every(_: PageProps) {
   if (!M) return <div className={PAGE}>{error ? <Failed error={error} /> : <div aria-busy="true" className="grid gap-3"><Skeleton className="mb-3 h-7.5 max-md:h-11" />{Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="h-10 max-md:h-28" />)}</div>}</div>;
   return <div ref={box} className={cx(PAGE, 'gap-4')}>
     {error && <Late error={error} at={at} />}
-    {!M.available ? <EmptyState action={<Link to="/holdings" className={cx(BTN, 'max-md:min-h-11')}>Open Holdings</Link>}>The memos could not be read ({M.reason}), so it is not known which holdings need attention.</EmptyState>
-      : !groups.length ? <EmptyState action={<Link to="/ledger" className={cx(BTN, 'max-md:min-h-11')}>Open the transactions</Link>}>Nothing is held now.</EmptyState> : <>
+    {!M.available ? <EmptyState action={<Link to="/holdings" className={BTN}>Open Holdings</Link>}>The memos could not be read ({M.reason}), so it is not known which holdings need attention.</EmptyState>
+      : !groups.length ? <EmptyState action={<Link to="/ledger" className={BTN}>Open the transactions</Link>}>Nothing is held now.</EmptyState> : <>
         {top(M.as_of && <>Memo file of {dated(M.as_of)}{M.old && <span className="text-text">, too old for an all-clear</span>}. </>)}
         {view === 'claims' ? <Claims groups={groups} /> : <Rows groups={groups} today={M.today} />}</>}
   </div>;

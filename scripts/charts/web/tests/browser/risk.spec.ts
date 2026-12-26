@@ -1,6 +1,6 @@
 // Performance, Risk: the three groups, the chart and the table of all periods (docs/vaultchart/spec.md, 8.5). Its figures are checked in registry.spec.ts and figures.spec.ts.
 import type { Page } from '@playwright/test';
-import { SHORT, expect, faint, open, setStored, shown, test } from './support';
+import { SHORT, expect, faint, open, shown, test } from './support';
 import { sideways, small, sound } from './sound';
 
 const PHONE = { width: 390, height: 844 }, PERIODS = ['1W', '1M', '3M', '6M', 'YTD', '1Y', 'All'], YEARLY = 'Needs a period of at least 181 days.';
@@ -119,18 +119,20 @@ test('every portfolio has its own figures', async ({ page }) => {
   expect(new Set(falls).size).toBe(5);
 });
 
-for (const look of ['dark', 'light'] as const) test(`with a short history, where nearly everything is withheld, the page is still whole, in the ${look} look`, async ({ page }) => {
-  await setStored(page, { look });
-  await open(page, '/performance/risk?r=ALL&view=volatility', SHORT);
-  await expect(part(page, 'Over time')).toContainText('Needs at least 181 days of history.');
-  await expect(part(page, 'Pain').locator('[data-fig="F174"]').first()).toHaveText(/^−[\d.]+%$/);
-  expect(await times(page, YEARLY)).toBe(2);
-  expect((await part(page, 'Over time').boundingBox())!.height, 'no empty room where there is no chart').toBeLessThan(330);
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    await expect.soft.poll(() => sideways(page)).toBeLessThanOrEqual(0);      // the width of a table follows in the next frame
-    expect.soft(await faint(main(page))).toEqual([]);
-    if (width < 720) expect.soft(await small(page)).toEqual([]);
-  }
-  for (const period of PERIODS) { await choose(page, 'Period', period); await expect.soft(main(page), period).not.toContainText(/NaN|undefined/); }
+for (const look of ['dark', 'light'] as const) test.describe(look, () => {
+  test.use({ look });
+  test(`with a short history, where nearly everything is withheld, the page is still whole, in the ${look} look`, async ({ page }) => {
+    await open(page, '/performance/risk?r=ALL&view=volatility', SHORT);
+    await expect(part(page, 'Over time')).toContainText('Needs at least 181 days of history.');
+    await expect(part(page, 'Pain').locator('[data-fig="F174"]').first()).toHaveText(/^−[\d.]+%$/);
+    expect(await times(page, YEARLY)).toBe(2);
+    expect((await part(page, 'Over time').boundingBox())!.height, 'no empty room where there is no chart').toBeLessThan(330);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.soft.poll(() => sideways(page)).toBeLessThanOrEqual(0);      // the width of a table follows in the next frame
+      expect.soft(await faint(main(page))).toEqual([]);
+      if (width < 720) expect.soft(await small(page)).toEqual([]);
+    }
+    for (const period of PERIODS) { await choose(page, 'Period', period); await expect.soft(main(page), period).not.toContainText(/NaN|undefined/); }
+  });
 });
