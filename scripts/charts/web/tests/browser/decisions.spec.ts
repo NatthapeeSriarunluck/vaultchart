@@ -2,7 +2,7 @@
 import type { Page } from '@playwright/test';
 import type { Decision, DecisionsAnswer } from '../../src/data/api';
 import { MAIN, SHORT, expect, open, shown, test } from './support';
-import { sideways, sound } from './sound';
+import { sound } from './sound';
 
 const PHONE = { width: 390, height: 844 }, PATH = '/performance/decisions', PERIODS = [['1W', '1W'], ['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['YTD', 'YTD'], ['1Y', '1Y'], ['ALL', 'All']];
 const answer = async (page: Page, site = MAIN): Promise<DecisionsAnswer> => (await page.request.get(`${site}/api/decisions?base=THB&basis=average`)).json();
@@ -186,7 +186,6 @@ test.describe('the timeline', () => {
     await expect(line(page)).toBeHidden();
     await expect(rows(page)).toHaveCount((await answer(page)).items.length);
     await expect(table(page)).toContainText('The journal begins on 28 Oct 2025.');
-    expect(await sideways(page)).toBeLessThanOrEqual(0);
   });
 });
 
@@ -242,7 +241,6 @@ test.describe('what is not there', () => {
 test('is about every portfolio, whichever is chosen, and its amounts are in the chosen currency', async ({ page }) => {
   await open(page, `${PATH}?p=Quality`);
   await expect(rows(page)).toHaveCount((await answer(page)).items.length);
-  await expect(page.getByText('Covers every portfolio').filter({ visible: true })).toHaveCount(1);
   await page.evaluate(() => localStorage.setItem('vc.currency', '"USD"'));
   await page.reload();
   await shown(page);

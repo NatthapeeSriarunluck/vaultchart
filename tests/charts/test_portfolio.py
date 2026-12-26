@@ -479,15 +479,11 @@ def test_a_fee_larger_than_what_was_held_loses_everything_and_no_more():
 
 
 # ---------- where the history starts ----------
-def test_the_deepest_fall_of_the_investments_is_dated_on_the_day_everything_was_lost():
-    trades = [trade("2025-01-01", "AAA", "BUY", 10, 100), trade("2026-01-10", "AAA", "SELL", 10, 0), trade("2026-04-10", "BBB", "BUY", 10, 100)]
-    falls = answer(trades, {"AAA": prices({"2025-01-01": 100}), "BBB": prices({"2026-04-10": 100, "2026-04-20": 90, "2026-04-30": 120})}, today="2026-05-01")["falls"]
-    assert (value(falls["investments"]), falls["investments_from"], falls["investments_to"], value(falls["investments_now"])) == (-1, "2025-01-01", "2026-01-10", -1)
-
-
-def test_the_chart_of_the_fall_in_the_investments_stays_down_after_a_total_loss():
+def test_the_deepest_fall_of_the_investments_is_dated_on_the_day_everything_was_lost_and_its_chart_stays_down():
     trades = [trade("2025-01-01", "AAA", "BUY", 10, 100), trade("2026-01-10", "AAA", "SELL", 10, 0), trade("2026-04-10", "BBB", "BUY", 10, 100)]
     v = view(trades, {"AAA": prices({"2025-01-01": 100}), "BBB": prices({"2026-04-10": 100, "2026-04-20": 90, "2026-04-30": 120})}, today="2026-05-01")
+    falls = portfolio_answer(v)["falls"]
+    assert (value(falls["investments"]), falls["investments_from"], falls["investments_to"], value(falls["investments_now"])) == (-1, "2025-01-01", "2026-01-10", -1)
     line = series_answer(v, "investments_fall", "ALL", "simple")["lines"][0]["values"]
     assert (min(line), line[-1]) == (-1, -1)
 

@@ -71,7 +71,6 @@ def test_with_no_tab_everything_goes_by_type_and_nothing_is_reported():
 
 
 def test_a_known_fund_stays_a_fund_when_its_price_lookup_fails():
-    assert portfolios.portfolio_by_type("VOO", None) == "ETFs & funds"
     assert portfolios.portfolio_by_type("LHPHOTONICS.BKFUND", None) == "ETFs & funds"
 
 

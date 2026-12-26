@@ -13,7 +13,7 @@ export function spanOf({ items, first_trade, as_of }: Pick<DecisionsAnswer, 'ite
 export const daysOf = ({ from, to }: Pick<Span, 'from' | 'to'>) => Array.from({ length: dayOf(to) - dayOf(from) + 1 }, (_, i) => new Date((dayOf(from) + i) * 864e5).toISOString().slice(0, 10));
 
 /** How much room a mark takes in its lane, in px: a mark by itself, and one with a number beside it. */
-export const roomOf = (n: number) => n === 1 ? 13 : 17 + 7 * String(n).length;
+const roomOf = (n: number) => n === 1 ? 13 : 17 + 7 * String(n).length;
 export type Pile<T> = { x: number; items: T[] };
 /** Marks that would lie on one another are one mark, where the first of them is. `all` goes from left to right. No two of what comes out touch. */
 export function piled<T>(all: { x: number; item: T }[]): Pile<T>[] {

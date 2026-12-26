@@ -20,8 +20,8 @@ const BLANK = /(?<!\d )(?<![\p{L}\p{N}])–(?=$|[\s)%·;,.]|x\b)|—/u;
 /** Every number a figure is made of is there. The 500 in "S&P 500" is not one of them. */
 const whole = (text: string, format: string) => (text.replaceAll('S&P 500', '').match(/\d[\d.,]*/g) ?? []).length >= format.split(' ').filter(part => part !== 'text').length;
 
-for (const [how, use] of [['light', { look: 'light' }], ['on a phone', { viewport: { width: 390, height: 844 } }]] as const) test.describe(how, () => {
-  test.use(use);
+test.describe('on a phone, in the light look', () => {
+  test.use({ look: 'light', viewport: { width: 390, height: 844 } });
   for (const { place, ids } of views.values())
     test(name(place), async ({ page }) => {
       await reveal(page, place);

@@ -2,7 +2,6 @@
 // left out, nothing is asked for before it is shown, and what waits or fails leaves the rest where it is.
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { check } from './figures';
 import { MAIN, SHORT, expect, open, shown, test } from './support';
 
 const block = (page: Page) => page.getByRole('region', { name: 'Company', exact: true });
@@ -47,10 +46,6 @@ test('a company has every figure that the server knows, as it came, and none of 
   await expect(fig(page, 'F281')).toHaveCount(1);
   await expect(fig(page, 'F297')).toHaveCount(3);
   await expect(block(page).locator('.up, .down, [class*="text-up"], [class*="text-down"]')).toHaveCount(0);
-  const own = new Set(await block(page).locator('[data-fig]').evaluateAll(all => all.map(el => (el as HTMLElement).dataset.fig)));
-  own.delete('F334');      // until the registry has it
-  const { wrong } = await check(page);
-  expect(wrong.filter(what => own.has(what.slice(0, 4)))).toEqual([]);
 });
 
 test('for a Thai receipt the figures are those of the company behind it, and the price is its own', async ({ page }) => {

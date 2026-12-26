@@ -141,19 +141,6 @@ test.describe('beside the page', () => {
     expect(await still).toBe(0);
   });
 
-  test('Esc closes what lies over it first', async ({ page }) => {
-    await open(page, FROM);
-    await row(page, 'KO').locator('td').nth(2).click();
-    await opened(page, 'KO');
-    await page.keyboard.press('Control+k');
-    await expect(page.locator('dialog[open]')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('dialog[open]')).toHaveCount(0);
-    await opened(page, 'KO');
-    await page.keyboard.press('Escape');
-    await expect(panel(page)).toHaveCount(0);
-  });
-
   test('the palette opens a holding over the page, and another one in place of it', async ({ page }) => {
     await open(page, '/performance');
     const find = async (name: string) => { await page.keyboard.press('Control+k'); await page.getByRole('combobox', { name: /Search/ }).fill(name); await page.getByRole('option').first().click(); };
@@ -343,6 +330,8 @@ test('Escape held down closes what lies over the panel, and not the panel as wel
   await page.keyboard.up('Escape');
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await opened(page, 'KO');
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
 });
 
 test('what was sold but never bought opens its chart, and J passes over it', async ({ page }) => {

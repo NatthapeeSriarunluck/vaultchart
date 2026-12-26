@@ -24,6 +24,7 @@ NOT_PAGES = ["/api/nothing", "/api/", "/api", "/auth/me", "/auth/", "/auth", "/a
 def ask(tmp_path, monkeypatch):
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setattr(server, "DIST", tmp_path)
+    monkeypatch.setattr(server, "sync_sheet", lambda *a: None)      # or it asks the real Sheet, and writes over the ledger here
     (tmp_path / "index.html").write_bytes(PAGE)
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets/app.js").write_bytes(b"let app")

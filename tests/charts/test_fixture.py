@@ -96,7 +96,7 @@ def test_every_route_is_answered_from_files(name, request):
     assert all(len(rows[s]["spark"]) == 30 and rows[s]["changes"]["1Y"] is not None and rows[s]["changes"]["1D"] is not None for s in symbols)
     for symbol in ("AAPL", "AAPL80.BK", "BTC-USD"):
         for interval in ("1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1M"):
-            for more in ("", "&recent=1", "&ext=1"):
+            for more in ("", "&recent=1", *["&ext=1"] * (interval in ("1m", "5m", "15m", "30m", "1h"))):      # longer bars have no extended hours
                 bars = site.get(f"/api/chart?symbol={symbol}&interval={interval}{more}")["bars"]
                 assert bars and all(b["l"] <= min(b["o"], b["c"]) and b["h"] >= max(b["o"], b["c"]) for b in bars), (symbol, interval, more)
                 assert [b["t"] for b in bars] == sorted({b["t"] for b in bars}), (symbol, interval, more)

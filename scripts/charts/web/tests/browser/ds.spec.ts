@@ -301,11 +301,13 @@ test.describe('for those who have nothing against movement', () => {
       return [...seen];
     });
     expect(texts).toEqual([]);
+    await page.evaluate(() => { const animate = Element.prototype.animate, faded: string[] = []; Object.assign(window, { faded }); Element.prototype.animate = function (frames, how) { if (this.closest('[data-at="figures"]')) faded.push(`${(frames as PropertyIndexedKeyframes).opacity} in ${(how as KeyframeAnimationOptions).duration}`); return animate.call(this, frames, how); }; });
     await page.getByRole('button', { name: 'Quality' }).click();
     await expect(figure(page, 'F005')).toHaveText('฿98,765', { timeout: 100 });      // the new one is there at once
     expect((await moving(page)).every(m => m.ms <= 200 && m.what !== 'transform')).toBe(true);
     await expect.poll(() => moving(page)).toEqual([]);
     expect(await page.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen].sort())).toEqual(['฿1,234,567', '฿98,765']);
+    expect(await page.evaluate(() => [...new Set((window as unknown as { faded: string[] }).faded)].sort())).toEqual(['0,1 in 200', '1,0 in 200']);
     await expect(held.locator('[aria-hidden="true"]')).toHaveCount(0);                // the old one is gone
     expect(await box(held)).toEqual(before);
   });
