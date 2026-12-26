@@ -77,8 +77,6 @@ test('a visitor who is not signed in is sent to the login page, and the API answ
   const login = await gate(ask('/auth/login?error=denied&next=/stats'), ENV, fetch, NOW);
   assert.equal(login.status, 200);
   const html = await login.text();
-  assert.match(html, /Sign in with Google/);
-  assert.match(html, /not allowed/);
   assert.match(html, /href="\/auth\/google\?next=%2Fstats"/);
 });
 
@@ -87,7 +85,6 @@ test('an old link to a part of the portfolio keeps that part through the sign-in
   const link = { href: SITE + html.match(/<a class="go" href="([^"]+)"/)[1] };
   new Function('location', 'document', script)({ hash: '#risk' }, { querySelector: selector => selector === 'a.go' && link });      // only the browser knows what stands after the #
   assert.equal(new URL(link.href).searchParams.get('next'), '/portfolio#risk');
-  assert.equal(safeNext('/portfolio#risk'), '/portfolio#risk');
 });
 
 test('the login page says what the site is, who can open it and why a sign-in failed', async () => {

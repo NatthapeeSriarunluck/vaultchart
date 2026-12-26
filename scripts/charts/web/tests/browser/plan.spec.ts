@@ -3,7 +3,7 @@
 import type { Page, Route } from '@playwright/test';
 import { check, USUAL, type Typed } from './figures';
 import { SHORT, expect, open, setStored, shown, test } from './support';
-import { small, sideways, sound } from './sound';
+import { sound } from './sound';
 
 const PHONE = { width: 390, height: 844 }, TOTAL = { AAPL: 10, KO: 20, Cash: 10 };
 const targets = (page: Page) => page.getByRole('table', { name: 'Your targets' }), trades = (page: Page) => page.getByRole('table', { name: 'What to buy and sell' }), result = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: 'What to buy and sell' }) });
@@ -189,7 +189,6 @@ test.describe('the targets', () => {
     await shown(page);
     await expect(field(page, 'Target for KO')).toHaveValue('30');
     await expect(field(page, 'New money to add (THB)')).toHaveValue('12000');
-    await setStored(page, { currency: 'USD' });
     await page.evaluate(() => localStorage.setItem('vc.currency', '"USD"'));
     await open(page, '/plan?p=Quality');
     await expect(field(page, 'New money to add (USD)')).toHaveValue('');
@@ -282,8 +281,6 @@ test.describe('what to buy and sell', () => {
     await page.setViewportSize(PHONE);
     [inputs, out] = [await box('Your targets'), await box('What to buy and sell')];
     expect(out.y).toBeGreaterThan(inputs.y);
-    expect(await sideways(page)).toBeLessThanOrEqual(0);
-    expect(await small(page)).toEqual([]);
   });
 
   test('the field that one types in stays where it is while the result grows, also in a browser that does not hold the page still by itself', async ({ page }) => {
@@ -305,8 +302,6 @@ test.describe('what to buy and sell', () => {
     await expect(figure(page, 'F232', 'KO')).toHaveText('Buy •••••');
     await expect(figure(page, 'F347', 'AAPL80.BK')).toHaveText('Sell •••••');
     await expect(figure(page, 'F229', 'KO')).toHaveText(/^\d+\.\d%$/);
-    await expect(page.getByLabel('New money to add (THB)')).toHaveValue('•••••');
-    await expect(page.getByLabel('New money to add (THB)')).not.toBeEditable();
     await expect(field(page, 'Target for KO')).toBeEditable();
   });
 

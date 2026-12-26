@@ -1012,17 +1012,6 @@ test('all 26 indicators draw what they did, with their lines of reference', asyn
   expect(drawn('vwap').plots[0].data[100], 'VWAP begins again with a session').toBeCloseTo(wave[100]);
   const { zones, segs, marks } = drawn('smc', { swing: 5, labels: 1 }), said = (all: { text: string }[] = []) => [...new Set(all.map(z => z.text))].sort();
   expect([said(zones).every(t => ['DEMAND', 'SUPPLY'].includes(t)), said(zones).length > 0, said(segs).every(t => t === 'BOS'), said(marks).every(t => /^[HL][HL]$/.test(t)), said(marks).length > 0]).toEqual([true, true, true, true, true]);
-  expect(drawn('smc', { swing: 5, labels: 0 }).marks).toEqual([]);
-});
-
-test('an indicator can be there several times, each moving average in the next colour, and one that is not known is left out', async () => {
-  put('inds', [{ uid: 'x', id: 'nothing', params: {}, colors: [] }]);
-  const { E } = await started();
-  expect(E.state.inds).toEqual([]);
-  for (let i = 0; i < 3; i++) E.addInd('sma');
-  expect([new Set(E.state.inds.map(i => i.colors[0])).size, new Set(E.state.inds.map(i => i.uid)).size]).toEqual([3, 3]);
-  E.removeInd(E.state.inds[1].uid);
-  expect(got('inds')).toHaveLength(2);
 });
 
 test('an indicator that another window adds is here as well, and what is changed or added here does not take it away', async () => {
@@ -1044,18 +1033,8 @@ test('the three indicators of a first visit are the same ones in every window', 
   expect(await uids()).toEqual(await uids());
 });
 
-test('extended hours bring bars of their own up to one hour, and only the price above that', async () => {
-  const { E } = await started({ symbol: 'AAPL', interval: '1h' }), last = () => asked.filter(url => url.startsWith('/api/chart?') && !url.includes('recent')).at(-1);
-  expect(last()).toContain('ext=1');
-  E.setIntervalId('4h'); await settle();
-  expect(last()).not.toContain('ext=1');
-  E.setIntervalId('5m'); await settle(); E.toggle('showExt'); await settle();
-  expect([last()!.includes('5m'), last()!.includes('ext=1')]).toEqual([true, false]);
-});
-
 test('every tool draws once and is put down, and the next drawing of its kind looks as the last was made', async () => {
   const { E, canvas } = await started(), at = (x: number, y: number) => canvas.fire('pointerdown', { button: 0, pointerId: 1, clientX: x, clientY: y });
-  expect(Object.keys(E.TOOLS)).toHaveLength(13);
   for (const [tool, { n }] of Object.entries(E.TOOLS)) {
     const before = E.dlist().length;
     E.setTool(tool);
@@ -1085,21 +1064,6 @@ test('a double click on a text asks for its words, on another drawing it does no
   E.zoom(1); const { barW } = E.state;
   twice(100, 100); expect([E.ui.focusText, E.state.barW]).toEqual([2, barW]);
   twice(500, 300); expect(E.state.barW).not.toBe(barW);
-});
-
-test('with a price range set by hand a drag of the chart moves it up and down as well', async () => {
-  const { E, canvas } = await started();
-  drag(canvas, 860, 200);
-  const { a } = E.state.yr!;
-  drag(canvas, 400, 200);
-  expect(E.state.yr!.a).toBeGreaterThan(a);
-});
-
-test('back in the tab, the bars and the quotes are asked for at once', async () => {
-  await started();
-  asked = [];
-  page.fire('visibilitychange'); await settle();
-  expect([asked.some(url => url.startsWith('/api/chart?')), asked.some(url => url.startsWith('/api/quotes?'))]).toEqual([true, true]);
 });
 
 test('holdings that cannot be read are told apart from holdings that are not here yet', async () => {

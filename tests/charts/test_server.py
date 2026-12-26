@@ -69,8 +69,8 @@ def test_trade_order_only_moves_a_same_day_sale_when_it_has_to():
     row = lambda day, ticker, action, qty: {"date": day, "ticker": ticker, "action": action, "qty": qty}
     kept = order_trades([row("d1", "A", "BUY", 5), row("d2", "A", "SELL", 5), row("d2", "A", "BUY", 3)])
     assert [t["action"] for t in kept] == ["BUY", "SELL", "BUY"]
-    moved = order_trades([row("d2", "A", "SELL", 5), row("d2", "B", "BUY", 1), row("d2", "A", "BUY", 5)])
-    assert [(t["ticker"], t["action"]) for t in moved] == [("B", "BUY"), ("A", "BUY"), ("A", "SELL")]
+    moved = order_trades([row("d1", "B", "BUY", 1), row("d2", "A", "SELL", 5), row("d2", "B", "SELL", 1), row("d2", "A", "BUY", 5)])
+    assert [(t["ticker"], t["action"]) for t in moved] == [("B", "BUY"), ("B", "SELL"), ("A", "BUY"), ("A", "SELL")]      # the sale of B, held since the day before, stays
 
 
 def test_sheet_sync_rebuilds_the_local_copy_and_survives_a_failure(tmp_path, monkeypatch):

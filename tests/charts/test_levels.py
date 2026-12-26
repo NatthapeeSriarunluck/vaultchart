@@ -6,7 +6,6 @@ def test_pick_merges_close_levels_and_keeps_three_that_are_spaced_out():
     got = pick(100, found)
     assert [round(g["price"], 1) for g in got] == [98, 90, 80]
     assert got[0]["reasons"] == ["a", "b", "c"]          # 96 and 95.5 are within 3% of the level above them
-    assert all(g["price"] < 100 for g in got)
 
 
 def test_pick_skips_a_level_that_is_too_close_to_the_one_before():

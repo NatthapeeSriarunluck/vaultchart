@@ -297,12 +297,12 @@ def test_a_dividend_dated_before_the_first_purchase_still_belongs_to_its_holding
 
 
 def test_the_money_weighted_chart_ends_where_the_table_does_after_a_quick_double():
-    # 100 in on day 0, 200 out on day 5, nothing left on day 100: 100 x = 200 x^(95/100), so x = 2^20 and r = 1,048,575
-    desk = one_share([{**trade(0, "AAA", "BUY", 1, 100), "fee": 0.0}, {**trade(5, "AAA", "SELL", 1, 200), "fee": 0.0}], {0: 100, 5: 200}, 100)
+    # 100 in on day 0, 200 out on day 5, nothing left on day 20: 100 x = 200 x^(15/20), so x = 2^4 and r = 15
+    desk = one_share([{**trade(0, "AAA", "BUY", 1, 100), "fee": 0.0}, {**trade(5, "AAA", "SELL", 1, 200), "fee": 0.0}], {0: 100, 5: 200}, 20)
     v = desk.view("USD", "average")
     table = next(p for p in check_ledger.portfolio(desk, "USD", "average")["periods"] if p["id"] == "ALL")["returns"]["money"]["value"]
     chart = check_ledger.last_of(check_ledger.series(desk, v, "return", "ALL", "money"), "me")
-    assert chart == (None if table is None else pytest.approx(table))
+    assert table == pytest.approx(15) and chart == pytest.approx(15)
 
 
 def test_the_money_weighted_chart_draws_after_two_same_day_losses():

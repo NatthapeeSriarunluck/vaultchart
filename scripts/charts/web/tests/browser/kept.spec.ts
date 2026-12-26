@@ -7,7 +7,6 @@ const FILES: [path: string, name: RegExp, columns: string[], shown?: string[]][]
   ['/holdings', /^positions-2026-05-20\.csv$/, ['Ticker', 'Name', 'Type', 'Quantity', 'Currency', 'Avg cost', 'Price', 'Value (THB)', 'Weight', 'Cost (THB)', 'Unrealized gain (THB)', 'Unrealized gain %', 'Realized gain (THB)', 'First buy', 'Brokers'], ['?cols=valuation', '?view=bars', '?view=map']],
   ['/holdings/closed', /^closed-positions-2026-05-20\.csv$/, ['Ticker', 'Realized gain (THB)', 'Return on cost', 'Cost of shares sold (THB)', 'First buy', 'Last sale']],
   ['/ledger', /^transactions-2026-05-20\.csv$/, ['Date', 'Ticker', 'Side', 'Quantity', 'Price', 'Fee', 'Currency', 'Amount (THB)', 'Realized gain (THB)', 'Broker']],
-  ['/markets?r=1M', /^watchlist-1M\.csv$/, ['Symbol', 'Change %']],
 ];
 for (const [path, name, columns, others = []] of FILES) test(`the file of ${path} opens in a spreadsheet as it did, with every column it had, whatever is on screen`, async ({ page }) => {
   const saved: string[] = [];

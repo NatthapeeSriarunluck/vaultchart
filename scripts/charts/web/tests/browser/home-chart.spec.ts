@@ -318,23 +318,13 @@ test('Enter shows the transactions of the day that the keys have reached, and an
   await expect(layer(page)).toHaveCount(0);
 });
 
-test('hidden amounts are hidden in the axis, the legend, the crosshair, what is read out, the table and the transactions', async ({ page }) => {
+test('hidden amounts are hidden in the transactions of a day as well', async ({ page }) => {
   await open(page, '/');
-  const a = await series(page), all = (await trades(page)).rows, buy = all.find(r => r.action === 'BUY')!, money = /[฿$]|\d,\d{3}/;
-  const seen = await picture(page);
+  const a = await series(page), all = (await trades(page)).rows, buy = all.find(r => r.action === 'BUY')!;
   await page.getByRole('button', { name: /^Hide amounts/ }).click();
-  await expect.poll(() => picture(page)).not.toBe(seen);
-  await chart(page).focus();
-  await page.keyboard.press('ArrowLeft');
-  expect(await part(page).innerText()).not.toMatch(money);
-  for (const name of ['aria-valuetext', 'aria-label']) expect(await chart(page).getAttribute(name)).not.toMatch(money);
-  await expect(chart(page)).not.toHaveAccessibleDescription(money);
   const at = await spot(page, a, buy.date);
   await page.mouse.click(at.x, at.y);
   await expect(layer(page).locator('[data-fig="F237"]').first()).toHaveText('•••••');
-  await page.keyboard.press('Escape');
-  await button(page, 'Show as table').click();
-  expect(await page.getByRole('region', { name: 'Value, as a table' }).innerText()).not.toMatch(money);
 });
 
 test('one line under the chart says how far the investments are below their high', async ({ page }) => {

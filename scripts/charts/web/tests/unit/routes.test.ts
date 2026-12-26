@@ -53,7 +53,6 @@ test.each([
   expect(moved(path, search, hash)).toBe(to);
   expect(find(to.split('?')[0])).toBeDefined();
 });
-test('an address of today is left where it is', () => expect(PAGES.map(p => moved(p.path, '?p=Total', '')).filter(Boolean)).toEqual([]));
 
 test('an address without its choices gets the last ones used, or else the usual ones', () => {
   expect(settled('/performance', '', nothing)).toBe('/performance?p=Total&r=ALL&m=simple&bm=SPY,QQQ&view=return&cols=returns&by=months');

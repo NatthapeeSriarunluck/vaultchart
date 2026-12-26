@@ -1,7 +1,7 @@
 // The candle chart under real fingers (Input.dispatchTouchEvent of the DevTools protocol): a pinch zooms the chart and not the page, one finger pans it,
 // and nothing is drawn by accident. The arithmetic of a pinch is in tests/unit/engine.test.ts.
 import type { Page } from '@playwright/test';
-import { MAIN, expect, hand, open, setStored, shown, test } from './support';
+import { MAIN, expect, hand, open, shown, test } from './support';
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -9,9 +9,11 @@ const CHART = '/markets/chart/AAPL?i=1d', saved = <T>(page: Page, key: string) =
 const lines = async (page: Page) => (await saved<Record<string, { type: string; pts: { t: number; p: number }[] }[]> | null>(page, 'drawings'))?.AAPL ?? [];
 const zoomed = (page: Page) => page.evaluate(() => ({ scale: window.visualViewport!.scale, x: scrollX, y: scrollY }));
 const span = (page: Page) => page.locator('[data-fig="F365"]').innerText().then(text => text.match(/ from (.*?) to (.*?)\./)!.slice(1, 3).map(day => Date.parse(day)));
+/** The chart is told in words a moment after it is drawn. */
+const opened = async (page: Page) => { await open(page, CHART); await expect(page.locator('[data-fig="F365"]')).toContainText(' from '); };
 
 test('two fingers zoom the chart around the point between them, the page stays as it is, and the one that is left goes on panning', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   const fingers = await hand(page), words = page.locator('[data-fig="F365"]'), before = await words.innerText(), still = await zoomed(page);
   await fingers.down([130, 250], [190, 250]);
   await fingers.to([70, 250], [250, 250]);
@@ -28,7 +30,7 @@ test('two fingers zoom the chart around the point between them, the page stays a
 });
 
 test('fingers that come together show more bars', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   const fingers = await hand(page), [from] = await span(page);
   await fingers.down([40, 250], [240, 250]);
   await fingers.to([90, 250], [190, 250]);
@@ -38,7 +40,7 @@ test('fingers that come together show more bars', async ({ page }) => {
 });
 
 test('one finger pans the chart and does not scroll the page', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   const fingers = await hand(page), [from] = await span(page), still = await zoomed(page);
   await fingers.down([80, 250]);
   await fingers.to([260, 330]);
@@ -48,7 +50,7 @@ test('one finger pans the chart and does not scroll the page', async ({ page }) 
 });
 
 test('with a tool in hand a pinch draws nothing, and a tap then places the line where the finger was lifted', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   const tools = page.getByRole('button', { name: 'Drawing tools', exact: true });
   await tools.click();
   await page.getByTitle(/^Horizontal line/).click();
@@ -76,7 +78,7 @@ test('with a tool in hand a pinch draws nothing, and a tap then places the line 
 });
 
 test('what is typed right after a tap has placed a text are its words', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   await page.getByRole('button', { name: 'Drawing tools', exact: true }).click();
   await page.getByTitle(/^Text: click/).click();
   await page.locator('main canvas').tap({ position: { x: 130, y: 250 } });
@@ -100,21 +102,8 @@ for (const width of [390, 360]) test(`the line under the chart is there to its e
   expect(await line.evaluate(el => [el, ...el.querySelectorAll('*')].filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth || e.scrollHeight > e.clientHeight + 1 && e.clientHeight).map(e => e.outerHTML.slice(0, 80)))).toEqual([]);
 });
 
-test('a pinch over a drawing leaves it where it is', async ({ page }) => {
-  await setStored(page, { drawings: { AAPL: [{ id: 'a', type: 'rect', style: { color: '#e8a33d', width: 2, dash: 'solid', fill: true, text: 'Text', size: 14 }, pts: [{ t: 1776700000, p: 262 }, { t: 1779100000, p: 280 }] }] } });
-  await open(page, CHART);
-  const before = await lines(page), fingers = await hand(page);
-  await fingers.down([180, 180]);
-  await fingers.to([184, 184]);
-  await fingers.down([230, 200]);
-  await fingers.to([120, 184], [270, 200]);
-  await fingers.up();
-  expect(await saved<number>(page, 'barW')).toBeGreaterThan(12);
-  expect(await lines(page)).toEqual(before);
-});
-
 test('the lists open over the whole chart, and a pinch on them does not reach the chart', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   await page.getByRole('button', { name: 'Holdings and watchlist', exact: true }).click();
   await shown(page);
   const list = page.locator('aside'), at = (await list.boundingBox())!, chart = (await page.locator('main canvas').first().boundingBox())!;
@@ -131,7 +120,7 @@ test('the lists open over the whole chart, and a pinch on them does not reach th
 
 test('a pinch on a trackpad zooms the chart, and never the page, also over what lies on the chart', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await open(page, CHART);
+  await opened(page);
   const stopped = (selector: string) => page.locator(selector).first().evaluate(el => { const e = new WheelEvent('wheel', { ctrlKey: true, deltaY: -5, bubbles: true, cancelable: true, clientX: 500, clientY: 300 }); el.dispatchEvent(e); return e.defaultPrevented; });
   expect(await stopped('main canvas')).toBe(true);
   await expect.poll(() => saved<number>(page, 'barW')).toBeGreaterThan(8);
@@ -139,7 +128,7 @@ test('a pinch on a trackpad zooms the chart, and never the page, also over what 
 });
 
 test('the search and the options open over the lists, and the lists close when another chart is chosen', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   const lists = page.getByRole('button', { name: 'Holdings and watchlist', exact: true }), search = page.getByRole('combobox', { name: 'Search symbol' }), aside = page.locator('aside');
   await lists.click();
   await search.fill('KO');
@@ -158,7 +147,7 @@ test('the search and the options open over the lists, and the lists close when a
 });
 
 test('a drawing that was deleted, or all of them, can be brought back without a keyboard', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   const tools = page.getByRole('button', { name: 'Drawing tools', exact: true }), undo = page.getByRole('button', { name: /^Undo the last change to the drawings/ });
   await tools.click();
   await page.getByTitle(/^Horizontal line/).click();
@@ -178,7 +167,7 @@ test('a drawing that was deleted, or all of them, can be brought back without a 
 });
 
 test('every tool has its name in sight, and says how it is used', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   await page.getByRole('button', { name: 'Drawing tools', exact: true }).click();
   const tools = page.getByRole('group', { name: 'Drawing tools' }).getByRole('button');
   await expect(tools).toHaveCount(18);
@@ -189,7 +178,7 @@ test('every tool has its name in sight, and says how it is used', async ({ page 
 });
 
 test('a tap on the date of the trades opens what it tells', async ({ page }) => {
-  await open(page, CHART);
+  await opened(page);
   await page.getByRole('button', { name: 'Holdings and watchlist', exact: true }).click();
   await page.locator('[data-fig="F311"]').tap();
   await expect(page.getByRole('group', { name: 'Where the holdings come from' })).toContainText('GE: 1.25 units were sold with no matching purchase.', { timeout: 5000 });

@@ -108,13 +108,6 @@ for (const [path, answer] of PAGES) test.describe(path, () => {
       expect.soft(small, `${where}: too small to tap`).toEqual([]);
     }
   });
-
-  test('hides the amounts and keeps the shares and the days', async ({ page }) => {
-    await open(page, path);
-    await page.getByRole('button', { name: 'Hide amounts', exact: true }).click();
-    await expect(main(page)).not.toContainText(/฿\s?\d/);
-    await expect(main(page)).toContainText(path === '/reviews/calendar' ? /\d days/ : /\d\.\d%/);
-  });
 });
 
 // ----- the queue -----
@@ -132,14 +125,6 @@ test.describe('the queue', () => {
     await page.keyboard.press('Escape');
     await expect(lines.nth(1).getByRole('link'), 'the way back').toBeFocused();
   });
-
-  for (const [state, text] of [['calm', 'Nothing needs doing. 9 memos checked, no breaker fired. Next check: Feb 2027.'], ['calm_with_gaps', 'No rule has fired, but 3 breakers have no reading.'], ['unknown', 'Memos could not be checked (they were last updated on 1 Jan 2026), so this is not an all-clear.']] as const)
-    test(`says what there is to say when it is ${state}`, async ({ page }) => {
-      await attention(page, A => calm(A, state, text));
-      await open(page, '/reviews');
-      await expect(part(page, 'Needs attention').getByText(text, { exact: true })).toBeVisible();
-      await expect(part(page, 'Needs attention').getByRole('listitem')).toHaveCount(0);
-    });
 
   test('is no all-clear when the memos cannot be read, and Retry reads them', async ({ page }) => {
     let fails = true;

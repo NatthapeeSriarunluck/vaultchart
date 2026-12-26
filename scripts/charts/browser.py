@@ -4,8 +4,9 @@ Usage (from the repo root):
   scripts/py -m scripts.charts.browser [--new] [extra playwright arguments]
   At most two runs at a time, over all the worktrees of this repo: the second gets two browsers instead of four, and a third waits for its turn.
 
-Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both. Tests that failed are run once more
-with a trace, for test-results/. The run has failed all the same, whatever the second time gives.
+Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both. The tests that measure how quick
+the app is (tagged @alone) run after the others, with nothing beside them. Tests that failed are run once more with a trace, for test-results/.
+The run has failed all the same, whatever the second time gives.
 --new leaves out each spec file that has passed already on exactly what is here now: the same spec, scripts/, tests/charts/ and build. The passes
 are noted in .git/vaultchart-browser-passed and count for a week, since a newer Chrome or Python is not seen. speed.spec.ts always runs: it measures this machine.
 """
@@ -83,21 +84,22 @@ def free_ports(n):
 TRACED = 20          # at most this many failures are repeated: when nearly everything fails, one trace tells as much as a thousand
 
 
-def failures():
-    """How many tests failed in the last run, as Playwright notes it for --last-failed."""
+def failures(folder="test-results"):
+    """How many tests failed in the last run with this output folder, as Playwright notes it there for --last-failed."""
     try:
-        return len(json.loads((CHARTS / "web/test-results/.last-run.json").read_text(encoding="utf-8"))["failedTests"])
+        return len(json.loads((CHARTS / "web" / folder / ".last-run.json").read_text(encoding="utf-8"))["failedTests"])
     except (OSError, ValueError, KeyError):
         return 0
 
 
-def tested(extra, env, report=None):
-    """The exit code of the tests. Those that failed are repeated with a trace, unless the caller chose about traces. `report` is a file for
+def one_run(extra, env, report=None):
+    """The exit code of one run of Playwright. Those that failed are repeated with a trace, unless the caller chose about traces. `report` is a file for
     what Playwright says of each test. The repeat writes none: it knows only of the tests that failed."""
     command = [shutil.which("npx") or "npx", "playwright", "test", *extra]
+    folder = next((a.removeprefix("--output=") for a in reversed(extra) if a.startswith("--output=")), "test-results")
     noting = (["--reporter=list,json"], {"PLAYWRIGHT_JSON_OUTPUT_NAME": str(report)}) if report else ([], {})
     code = subprocess.run([*command, *noting[0]], cwd=CHARTS / "web", env={**env, **noting[1]}).returncode
-    if code and not any(a.startswith("--trace") for a in extra) and (n := failures()):
+    if code and not any(a.startswith("--trace") for a in extra) and (n := failures(folder)):
         print(f"\n{n} failed. Running up to {TRACED} of them once more, with a trace. This does not change the result.", flush=True)
         subprocess.run([*command, "--last-failed", "--trace=on", f"--max-failures={TRACED}"], cwd=CHARTS / "web", env=env)
     return code
@@ -113,6 +115,21 @@ def wait_for(url, server):
         except OSError:
             time.sleep(0.1)
     raise RuntimeError(f"the fixture server at {url} did not start")
+
+
+def parts(extra):
+    """The arguments of each run of Playwright. Who asks for tests by title or line gets just those, in one run."""
+    if any(a.startswith(("-g", "--grep")) or re.search(r":\d+$", a) for a in extra):
+        return [extra]
+    # A file, or a shard, may have no @alone. Playwright empties its folder first, so the second run has one of its own: the traces of the first must stay.
+    alone = ["--grep=@alone", "--workers=1", "--pass-with-no-tests", "--output=test-results/alone"]
+    return [[*extra, "--grep-invert=@alone"], [*extra, *alone]]
+
+
+def tested(extra, env, report=None):
+    """The exit code of all the tests. The `report` leaves out those that run alone, which are run every time anyway."""
+    codes = [one_run(part, env, None if n else report) for n, part in enumerate(parts(extra))]
+    return next((code for code in codes if code), 0)
 
 
 def git(*args):

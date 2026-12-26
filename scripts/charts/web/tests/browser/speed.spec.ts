@@ -89,7 +89,8 @@ function within(limit: number, what: string, runs: number[], unit: string, more 
 /** What a first visit starts from. */
 const forget = (page: Page) => page.evaluate(() => localStorage.clear());
 
-test.describe('timings', () => {
+// Another page that loads at the same moment makes these longer than the app is, so scripts/charts/browser.py runs what is @alone after all the others.
+test.describe('timings', { tag: '@alone' }, () => {
   test.describe.configure({ mode: 'default' });      // one after the other, not side by side
 
   test("Home's figures, the code before them and the fonts", async ({ page }) => {
@@ -127,7 +128,8 @@ test.describe('timings', () => {
       await page.evaluate(there => window.meter.time(there), there);
       await press.click();
       const { from, ms } = await page.evaluate(() => window.meter.timed!);
-      await shown(page);                  // a table or chart that was still on its way is part of the change too
+      await shown(page, page => page.waitForLoadState('networkidle'));      // not until the app rests: what it fetches ahead after the change is no part of it
+      // A table or chart that was still on its way is part of the change too.
       const task = await page.evaluate(from => window.meter.longest(from), from);
       changes.set(what, [...changes.get(what) ?? [], { ms, task }]);
     };
