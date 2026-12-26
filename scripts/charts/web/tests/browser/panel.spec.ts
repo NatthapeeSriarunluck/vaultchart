@@ -123,22 +123,27 @@ test.describe('beside the page', () => {
   test('it slides in for a pointer, stays still for a key, and with reduced motion', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await open(page, FROM);
-    const seen = () => page.evaluate(() => new Promise<number>(done => {
-      const look = new MutationObserver(() => { const el = document.querySelector('[data-panel]'); if (el) { look.disconnect(); requestAnimationFrame(() => done(el.getAnimations().length)); } });
-      look.observe(document.body, { childList: true, subtree: true });
-    }));
-    const pointer = seen();
+    // How many animations the next panel comes with. The page must be watching before the panel is asked for, so wait for this first.
+    const watch = async () => {
+      await expect(panel(page)).toHaveCount(0);
+      const seen = await page.evaluateHandle(() => ({ animations: new Promise<number>(done => {
+        const look = new MutationObserver(() => { const el = document.querySelector('[data-panel]'); if (el) { look.disconnect(); requestAnimationFrame(() => done(el.getAnimations().length)); } });
+        look.observe(document.body, { childList: true, subtree: true });
+      }) }));
+      return () => seen.evaluate(({ animations }) => animations);
+    };
+    const pointer = await watch();
     await row(page, 'KO').locator('td').nth(2).click();
-    expect(await pointer).toBe(1);
+    expect(await pointer()).toBe(1);
     await page.keyboard.press('Escape');
-    const key = seen();
+    const key = await watch();
     await page.keyboard.press('Enter');
-    expect(await key).toBe(0);
+    expect(await key()).toBe(0);
     await page.keyboard.press('Escape');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const still = seen();
+    const still = await watch();
     await row(page, 'KO').locator('td').nth(2).click();
-    expect(await still).toBe(0);
+    expect(await still()).toBe(0);
   });
 
   test('the palette opens a holding over the page, and another one in place of it', async ({ page }) => {
