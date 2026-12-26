@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       browser:
-        description: "The browser tests too (half an hour or more)"
+        description: "The browser tests too (about 10 minutes, in 6 jobs)"
         type: boolean
         default: false
       systems:
@@ -76,8 +76,13 @@ jobs:
 
   browser:
     if: github.event_name == 'workflow_dispatch' && inputs.browser
+    name: browser (${{ matrix.part }} of 6)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -99,13 +104,13 @@ jobs:
       - name: Browser tests
         run: |
           npm run build --prefix scripts/charts/web
-          scripts/py -m scripts.charts.browser
+          scripts/py -m scripts.charts.browser --shard ${{ matrix.part }}/6
 
       - name: Keep the browser test traces
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: vaultchart-test-results # the fixtures are invented, so nothing private is in them
+          name: vaultchart-test-results-${{ matrix.part }} # the fixtures are invented, so nothing private is in them
           path: scripts/charts/web/test-results
           retention-days: 3 # storage has a limit of its own
 
