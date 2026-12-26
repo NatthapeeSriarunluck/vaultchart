@@ -447,15 +447,41 @@ def test_the_trades_of_one_symbol_apply_a_split_older_than_two_years(live):
     assert (trade["qty"], trade["price"]) == (30, 10)                             # 3 x 10 shares at 100 / 10
 
 
-def test_a_holding_that_looks_sold_out_before_its_split_still_gets_todays_price(live):
+def later(monkeypatch, server, seconds):
+    now = server.outside.now() + seconds
+    monkeypatch.setattr(server.outside, "now", lambda: now)
+
+
+def test_a_holding_that_looks_sold_out_before_its_split_still_gets_todays_price(live, monkeypatch):
     live.closes["AAA.BK"] = {"2026-01-05": 100.0, "2026-05-19": 24.0}
     live.newer["AAA.BK"] = {"2026-05-20": 25.0}
     live.splits["AAA.BK"] = [("2026-03-02", 4)]
     live.rows = ["2026-01-05,AAA.BK,Buy,10,100,0,THB,", "2026-04-01,AAA.BK,Sell,10,30,0,THB,"]     # 10 bought, 10 sold, 30 still held
     assert live.server.sync_sheet(True)["ok"]
+    live.server.portfolio_route("/api/portfolio", {})
+    later(monkeypatch, live.server, 21)                  # the last five days are read once the whole history is not new
     answer = live.server.portfolio_route("/api/portfolio", {})
     (held,) = answer["holdings"]
     assert held["shares"]["value"] == 30 and held["price"]["value"] == 25 and held["value"]["value"] == 750
+
+
+def test_the_last_five_days_are_not_read_right_after_the_whole_history(live, monkeypatch):
+    live.closes.update({symbol: {"2026-05-18": 10.0} for symbol in ("SPY", "QQQ")})
+    server, asked, real = one_holding(live), [], live.server.fetch
+
+    def count(path, params):
+        symbol = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+        if params.get("range") == "5d" and symbol in live.closes:     # not what valuing the models asks for
+            asked.append(symbol)
+        return real(path, params)
+
+    monkeypatch.setattr(server, "fetch", count)
+    server.portfolio_route("/api/portfolio", {})
+    assert asked == ["THB=X"]                            # every baht figure depends on it
+    asked.clear()
+    later(monkeypatch, server, 21)
+    server.portfolio_route("/api/portfolio", {})
+    assert sorted(asked) == ["AAA.BK", "QQQ", "SPY", "THB=X"]
 
 
 def test_the_list_of_holdings_has_shares_after_a_split():
@@ -474,6 +500,58 @@ def one_holding(live):
     live.rows = ["2026-05-18,AAA.BK,Buy,10,10,0,THB,"]
     assert live.server.sync_sheet(True)["ok"]
     return live.server
+
+
+def history_reads(live, monkeypatch, *rows, symbol="AAA.BK"):
+    """A ledger of one symbol whose figures have been made once. Gives (server, clock, reads): `reads(seconds)` moves the clock
+    on, makes the figures again and says how often the symbol's whole history has been asked for."""
+    server, clock, asked = live.server, [1_000_000.0], []
+    live.closes[symbol] = {"2026-01-05": 100.0, "2026-05-19": 24.0}
+    live.rows = list(rows)
+
+    def yahoo(path, params):
+        if path.endswith("/" + symbol) and "period1" in params:
+            asked.append(clock[0])
+        return live.yahoo(path, params)
+
+    def reads(seconds=0):
+        clock[0] += seconds
+        server.load_desk(("SPY", "QQQ"))
+        return len(asked)
+
+    monkeypatch.setattr(server.outside, "now", lambda: clock[0])
+    monkeypatch.setattr(server, "fetch", yahoo)
+    assert server.sync_sheet(True)["ok"] and reads() == 1
+    return server, clock, reads
+
+
+SOLD = ("2026-01-05,AAA.BK,Buy,10,100,0,THB,", "2026-04-01,AAA.BK,Sell,10,30,0,THB,")
+
+
+def test_the_history_of_a_sold_ticker_is_kept_for_an_hour(live, monkeypatch):
+    _, _, reads = history_reads(live, monkeypatch, *SOLD)
+    assert [reads(16 * 60), reads(45 * 60)] == [1, 2]
+
+
+def test_buying_a_sold_ticker_again_reads_its_history_at_once(live, monkeypatch):
+    server, _, reads = history_reads(live, monkeypatch, *SOLD)
+    assert reads(16 * 60) == 1
+    live.rows.append("2026-05-19,AAA.BK,Buy,5,24,0,THB,")
+    server.sync_sheet(True)
+    assert reads() == 2
+
+
+@pytest.mark.parametrize("symbol, split", [("AAA.BK", [("2026-03-02", 4)]), ("SPY", [])], ids=["held after its split", "a benchmark"])
+def test_a_history_that_is_still_needed_is_read_every_quarter_hour(live, monkeypatch, symbol, split):
+    live.splits[symbol] = split                          # 10 bought and 10 sold: with the split, 30 are still held
+    _, _, reads = history_reads(live, monkeypatch, *(row.replace("AAA.BK", symbol) for row in SOLD), symbol=symbol)
+    assert reads(16 * 60) == 2
+
+
+def test_a_failed_reading_of_a_sold_tickers_history_is_retried_after_a_minute(live, monkeypatch):
+    _, _, reads = history_reads(live, monkeypatch, *SOLD)
+    del live.closes["AAA.BK"]                            # Yahoo has nothing for it now
+    assert [reads(61 * 60), reads(30), reads(31)] == [2, 2, 3]
 
 
 def test_a_sheet_read_while_the_figures_are_being_made_is_in_the_next_answer(live, monkeypatch):
@@ -676,6 +754,94 @@ def test_a_memo_file_that_is_not_there_has_no_time(live, monkeypatch):
     monkeypatch.setattr(server, "load_memos", lambda path: {"as_of": "2026-05-18", "stocks": {}})
     server._desk["at"] = 0.0
     assert source()["ok"] and source()["at"] == server._desk["at"] > 0
+
+
+class Sessions:
+    """A Yahoo that lists a New York day's sessions, and a clock in New York time that a test sets. Counts the reads."""
+
+    US = {"pre": ("04:00", "09:30"), "regular": ("09:30", "16:00"), "post": ("16:00", "20:00")}
+
+    def __init__(self, monkeypatch, windows=US, listed="2026-05-20"):
+        import scripts.charts.__main__ as server
+        self.server, self.reads, self.trade, self.down, self.clock = server, 0, "09:29", False, 0
+        self.periods = {name: {"start": self.at(a, listed), "end": self.at(b, listed)} for name, (a, b) in windows.items()}
+        monkeypatch.setattr(server, "_cache", {})
+        monkeypatch.setattr(server, "_periods", {})
+        monkeypatch.setattr(server, "fetch", self.yahoo)
+        monkeypatch.setattr(server.outside, "now", lambda: self.clock)
+
+    def at(self, hhmm, day="2026-05-20"):
+        return int(datetime.fromisoformat(f"{day}T{hhmm}:00-04:00").timestamp())
+
+    def yahoo(self, path, params):
+        self.reads += 1
+        if self.down:
+            raise OSError("no answer")
+        return {"chart": {"result": [{"meta": {"currentTradingPeriod": self.periods, "regularMarketPrice": 10, "gmtoffset": -4 * 3600},
+                                      "timestamp": [self.at(self.trade)], "indicators": {"quote": [{"close": [11]}]}}]}}
+
+    def read(self, hhmm):
+        """Whether asking at this time went to Yahoo."""
+        self.clock, before = self.at(hhmm[:5]) + int(hhmm[6:] or 0), self.reads
+        self.server.ext_now("AAA")
+        return self.reads > before
+
+
+@pytest.mark.parametrize("trade, asked, kept_until, read_again", [
+    ("03:00", "03:59", "03:59:59", "04:00"),       # pre-market opens the new day
+    ("09:29", "09:29", "09:29:29", "09:29:30"),    # pre-market, with a price
+    ("09:29", "15:58", "15:58:29", "15:58:30"),    # a price kept from before the open, in regular hours
+    ("10:00", "09:30", "09:39:59", "09:40"),       # regular hours, nothing to say: ten minutes at most
+    ("10:00", "15:58", "15:59:59", "16:00"),       # and never past the close
+    ("16:00", "16:00", "16:00:29", "16:00:30"),    # after hours
+    ("19:59", "20:00", "20:00:29", "20:00:30"),    # its last trades may still be arriving
+    ("19:59", "20:02", "20:11:59", "20:12"),       # night
+])
+def test_a_price_outside_regular_hours_is_kept_only_while_it_cannot_change(monkeypatch, trade, asked, kept_until, read_again):
+    yahoo = Sessions(monkeypatch)
+    yahoo.trade = trade
+    assert [yahoo.read(t) for t in (asked, kept_until, read_again)] == [True, False, True]
+
+
+def test_the_open_is_noticed_although_pre_market_said_nothing(monkeypatch):
+    yahoo = Sessions(monkeypatch)
+    yahoo.trade = "09:30"                          # a bar of the regular session, so the answer is None
+    assert [yahoo.read(t) for t in ("09:29", "09:29:30", "09:30")] == [True, True, True]
+
+
+def test_sessions_listed_for_an_earlier_day_still_set_the_times(monkeypatch):
+    yahoo = Sessions(monkeypatch, listed="2026-05-15")
+    yahoo.trade = "03:00"
+    assert [yahoo.read(t) for t in ("03:55", "03:59:59", "04:00", "04:00:30")] == [True, False, True, True]
+
+
+def test_a_failed_read_after_hours_is_tried_again_in_half_a_minute(monkeypatch):
+    yahoo = Sessions(monkeypatch)
+    assert yahoo.read("22:00")
+    yahoo.down = True
+    assert [yahoo.read(t) for t in ("22:10", "22:10:29", "22:10:30")] == [True, False, True]
+
+
+@pytest.mark.parametrize("windows", [
+    {"pre": ("10:00", "10:00"), "regular": ("10:00", "16:30"), "post": ("16:30", "16:30")},        # Bangkok and the like
+    {"pre": ("00:00", "00:00"), "regular": ("00:00", "23:59"), "post": ("23:59", "23:59")},        # FX and crypto
+    {name: ("00:00", "00:00") for name in ("pre", "regular", "post")},
+])
+def test_an_exchange_without_extended_sessions_is_not_asked_every_half_minute(monkeypatch, windows):
+    yahoo = Sessions(monkeypatch, windows)
+    yahoo.trade = "12:00"                          # within regular hours, or nowhere: no price either way
+    assert [yahoo.read(t) for t in ("12:00", "12:09:59", "12:10")] == [True, False, True]
+
+
+def test_every_caller_shares_one_reading_of_the_price_after_hours(monkeypatch):
+    yahoo = Sessions(monkeypatch)
+    assert yahoo.read("21:00")
+    handler = object.__new__(yahoo.server.Handler)
+    handler.path, handler.headers, sent = "/api/ext?symbols=AAA", {"Host": "localhost"}, []
+    handler.reply = lambda code, body, *a, **k: sent.append(body)
+    yahoo.clock = yahoo.at("21:09")
+    handler.do_GET()
+    assert sent == [{"AAA": yahoo.server.ext_now("AAA")}] and sent[0]["AAA"]["price"] == 11 and yahoo.reads == 1
 
 
 def at_once(*asks):
