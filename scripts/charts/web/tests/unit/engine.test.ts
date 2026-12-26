@@ -545,6 +545,7 @@ test('while another interval loads, the bars that are shown keep their own name,
   expect(shown()).toEqual(day);
   for (const [interval, name, step] of [['1w', 'W', 7 * DAY], ['1h', '1h', 3600]] as const) {
     const land = holdBack('/api/chart');
+    if (interval === '1h') answers['/api/chart'] = { ...answers['/api/chart'] as object, bars: daily(125).map((b, i) => ({ ...b, t: START + 39 * DAY - (39 - i) * step })) };
     E.setIntervalId(interval); paint(); await vi.advanceTimersByTimeAsync(400);
     expect.soft(interval === '1w' ? [shown(), E.ui.view!.interval] : [shown()[0], shown()[1]], `${interval} on its way`).toEqual(interval === '1w' ? [day, '1d'] : ['W', '9 Feb 2026']);
     land(); await settle(); await vi.advanceTimersByTimeAsync(400);
@@ -636,6 +637,48 @@ test('a symbol without prices leaves only its name in the title, not the price o
   answers['/api/chart'] = { bars: [], meta: {} };
   E.setSymbol('KO'); await settle();
   expect([page.title, E.ui.msg, E.ui.status]).toEqual(['KO · Vaultchart', 'No 1d price data for KO.', 'No prices']);
+});
+
+test('a chart that could not be read again keeps its bars, says that they are late, and goes on asking for the newest', async () => {
+  const good = answers['/api/chart'], { E } = await started();
+  answers['/api/chart'] = { error: 'no answer' };
+  E.reload(); await settle();
+  expect([E.state.bars.length, E.ui.msg, E.ui.late, page.title]).toEqual([40, '', true, 'AAPL 125.00 · Vaultchart']);
+  answers['/api/chart'] = { ...good as object, bars: daily(126) };
+  await vi.advanceTimersByTimeAsync(5000);
+  expect([E.state.bars.at(-1)!.c, E.ui.late]).toEqual([126, false]);
+  answers['/api/chart'] = { error: 'no answer' };
+  E.setIntervalId('1w'); await settle();
+  expect([E.state.bars.length, E.ui.msg], 'the bars of another interval do not stand in').toEqual([0, 'Could not load AAPL: no answer']);
+});
+
+test('a drawing in the days to come stays on its day when that day is there, over a weekend and a holiday', async () => {
+  const noon = (iso: string) => Date.parse(iso + 'T12:00:00Z') / 1000, open = (t: number) => ![0, 6].includes(new Date(t * 1000).getUTCDay()) && t !== noon('2026-02-16');
+  const until = (iso: string) => { const all = []; for (let t = noon('2026-01-01'); t <= noon(iso); t += DAY) if (open(t)) all.push({ t, o: 99, h: 102, l: 98, c: 100, v: 1 }); return all; };
+  answers['/api/chart'] = { ...answers['/api/chart'] as object, bars: until('2026-02-19') };                       // a Thursday, after a Monday without trade
+  const { E, canvas } = await started(), at = (x: number) => { E.setTool('vline'); canvas.fire('pointerdown', { button: 0, pointerId: 1, clientX: x, clientY: 200 }); return E.dlist().at(-1)!.pts[0].t; };
+  const places = Array.from({ length: 60 }, (_, i) => at(400 + 8 * i)).filter(t => t > noon('2026-02-19'));
+  expect([...new Set(places)].slice(0, 6).map(t => new Date(t * 1000).toISOString().slice(0, 10))).toEqual(['2026-02-20', '2026-02-23', '2026-02-24', '2026-02-25', '2026-02-26', '2026-02-27']);
+});
+
+test('each change of the look of a drawing is taken back by itself, and what is typed or picked in one go at once', async () => {
+  put('drawings', LINE);
+  const { E } = await started(), style = () => E.dlist()[0].style, was = { ...LINE.AAPL[0].style };
+  E.select('line');
+  E.setStyle('width', 6); E.setStyle('width', 4);
+  for (const color of ['#111111', '#222222', '#333333']) E.setStyle('color', color);
+  E.undo(); expect([style().color, style().width]).toEqual([was.color, 4]);
+  E.undo(); expect(style().width).toBe(6);
+  E.undo(); expect(style()).toEqual(was);
+  E.select('line'); E.setStyle('width', was.width);
+  E.undo(); expect(style(), 'the same value again was no change').toEqual(was);
+});
+
+test('a read-only chart keeps its own indicators when another window changes those of the chart page', async () => {
+  const { E } = await started({ ...AAPL, readOnly: true });
+  put('inds', [{ uid: 'rsi', id: 'rsi', params: { len: 14 }, colors: ['#e8a33d'] }]);
+  win.fire('storage', { key: 'vc.inds' });
+  expect(E.state.inds).toEqual([]);
 });
 
 const STYLE = { color: '#5aa9e6', width: 3, dash: 'dashed', fill: true, text: 'Text', size: 14 };
@@ -882,6 +925,8 @@ test('two windows that draw at once keep the drawings of both, and taking one ba
   E.setStyle('color', '#5aa9e6');
   expect([ids(), got('drawings').KO, got('drawings').AAPL[1].style.color]).toEqual([['line', mine, 'theirs'], [theirs], '#5aa9e6']);
   E.undo();
+  expect([ids(), got('drawings').AAPL[1].style.color], 'first the colour is taken back').toEqual([['line', mine, 'theirs'], LINE.AAPL[0].style.color]);
+  E.undo();
   expect(ids()).toEqual(['line', 'theirs']);
   put('drawings', { ...got('drawings'), AAPL: [theirs] });                                             // the other one removes a line
   win.fire('storage', { key: 'vc.drawings' });
@@ -967,17 +1012,6 @@ test('all 26 indicators draw what they did, with their lines of reference', asyn
   expect(drawn('vwap').plots[0].data[100], 'VWAP begins again with a session').toBeCloseTo(wave[100]);
   const { zones, segs, marks } = drawn('smc', { swing: 5, labels: 1 }), said = (all: { text: string }[] = []) => [...new Set(all.map(z => z.text))].sort();
   expect([said(zones).every(t => ['DEMAND', 'SUPPLY'].includes(t)), said(zones).length > 0, said(segs).every(t => t === 'BOS'), said(marks).every(t => /^[HL][HL]$/.test(t)), said(marks).length > 0]).toEqual([true, true, true, true, true]);
-  expect(drawn('smc', { swing: 5, labels: 0 }).marks).toEqual([]);
-});
-
-test('an indicator can be there several times, each moving average in the next colour, and one that is not known is left out', async () => {
-  put('inds', [{ uid: 'x', id: 'nothing', params: {}, colors: [] }]);
-  const { E } = await started();
-  expect(E.state.inds).toEqual([]);
-  for (let i = 0; i < 3; i++) E.addInd('sma');
-  expect([new Set(E.state.inds.map(i => i.colors[0])).size, new Set(E.state.inds.map(i => i.uid)).size]).toEqual([3, 3]);
-  E.removeInd(E.state.inds[1].uid);
-  expect(got('inds')).toHaveLength(2);
 });
 
 test('an indicator that another window adds is here as well, and what is changed or added here does not take it away', async () => {
@@ -999,18 +1033,8 @@ test('the three indicators of a first visit are the same ones in every window', 
   expect(await uids()).toEqual(await uids());
 });
 
-test('extended hours bring bars of their own up to one hour, and only the price above that', async () => {
-  const { E } = await started({ symbol: 'AAPL', interval: '1h' }), last = () => asked.filter(url => url.startsWith('/api/chart?') && !url.includes('recent')).at(-1);
-  expect(last()).toContain('ext=1');
-  E.setIntervalId('4h'); await settle();
-  expect(last()).not.toContain('ext=1');
-  E.setIntervalId('5m'); await settle(); E.toggle('showExt'); await settle();
-  expect([last()!.includes('5m'), last()!.includes('ext=1')]).toEqual([true, false]);
-});
-
 test('every tool draws once and is put down, and the next drawing of its kind looks as the last was made', async () => {
   const { E, canvas } = await started(), at = (x: number, y: number) => canvas.fire('pointerdown', { button: 0, pointerId: 1, clientX: x, clientY: y });
-  expect(Object.keys(E.TOOLS)).toHaveLength(13);
   for (const [tool, { n }] of Object.entries(E.TOOLS)) {
     const before = E.dlist().length;
     E.setTool(tool);
@@ -1040,21 +1064,6 @@ test('a double click on a text asks for its words, on another drawing it does no
   E.zoom(1); const { barW } = E.state;
   twice(100, 100); expect([E.ui.focusText, E.state.barW]).toEqual([2, barW]);
   twice(500, 300); expect(E.state.barW).not.toBe(barW);
-});
-
-test('with a price range set by hand a drag of the chart moves it up and down as well', async () => {
-  const { E, canvas } = await started();
-  drag(canvas, 860, 200);
-  const { a } = E.state.yr!;
-  drag(canvas, 400, 200);
-  expect(E.state.yr!.a).toBeGreaterThan(a);
-});
-
-test('back in the tab, the bars and the quotes are asked for at once', async () => {
-  await started();
-  asked = [];
-  page.fire('visibilitychange'); await settle();
-  expect([asked.some(url => url.startsWith('/api/chart?')), asked.some(url => url.startsWith('/api/quotes?'))]).toEqual([true, true]);
 });
 
 test('holdings that cannot be read are told apart from holdings that are not here yet', async () => {

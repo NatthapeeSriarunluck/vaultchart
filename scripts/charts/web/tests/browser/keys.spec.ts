@@ -702,7 +702,7 @@ test.describe('single keys', () => {
   });
 
   test('Enter on a row opens its holding, and Esc goes back to the row', async ({ page }) => {
-    for (const [path, ticker] of [['/holdings', 'KO'], ['/holdings/allocation?by=holding', 'KO'], ['/holdings/closed', 'DIS'], ['/performance/income', 'KO'], ['/performance/purchases', 'KO'], ['/performance/decisions', 'KO'], ['/markets?view=full', 'KO']]) {
+    for (const [path, ticker] of [['/holdings', 'KO'], ['/holdings/allocation?by=holding', 'KO'], ['/holdings/closed', 'DIS'], ['/performance/income', 'KO'], ['/performance/purchases', 'KO'], ['/performance/decisions', 'KO'], ['/markets?view=full', 'KO'], ['/plan', 'KO'], ['/ledger', 'KO']]) {
       await open(page, path);
       const here = page.url();
       await reach(page, ticker);
@@ -713,15 +713,6 @@ test.describe('single keys', () => {
       await expect(panel(page)).toHaveCount(0);
       expect(page.url()).toBe(here);
       await expect(row(page).getByRole('link').first()).toHaveText(ticker);      // a row of the watchlist leads to its holding as well
-    }
-  });
-
-  test('Enter opens the holding also on the pages of targets and trades', async ({ page }) => {
-    for (const path of ['/plan', '/ledger']) {
-      await open(page, path);
-      await reach(page, 'KO');
-      await page.keyboard.press('Enter');
-      await expect.soft(holding(page, 'Coca-Cola'), path).toBeVisible();
     }
   });
 

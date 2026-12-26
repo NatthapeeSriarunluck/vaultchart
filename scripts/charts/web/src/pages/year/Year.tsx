@@ -44,7 +44,7 @@ export function Year({ year }: { year: string }) {
     </header>
     {A && error && <div className="pt-3"><Late error={error} at={read} /></div>}
     {A ? <ScopeContext value={scope}><Page A={A} id={SLIDES[at][0]} /></ScopeContext>
-      : gone ? <Told title="Nothing here" action={<Link to="/" className={cx(BTN, 'max-md:min-h-11')}>Go to Home</Link>}>{error}</Told>
+      : gone ? <Told title="Nothing here" action={<Link to="/" className={BTN}>Go to Home</Link>}>{error}</Told>
       : error ? <Told title="This year could not be read" action={<Btn onClick={retry} className="max-md:min-h-11">Retry</Btn>}>{error}</Told>
       : <div aria-busy="true" className="flex flex-1 flex-col gap-6 pt-6"><p role="status" className="sr-only">Loading the year…</p><Skeleton className="h-9 w-[46ch] max-w-full" /><Skeleton className="min-h-[240px] flex-1" /></div>}
     {A && <footer className="flex items-center justify-between gap-4 pt-4">

@@ -43,6 +43,7 @@ export const FORMATS: Format[] = [
     'an Action that is none of those above;',
     'an empty Action, in a row with a Ticker, Shares or a Price;',
     'a Buy or a Sell without a Ticker, or without a number of Shares;',
+    'a Buy or a Sell with Shares below zero, as the Action already says which way it went;',
     'Shares, Price or Commission with anything but a number in it, such as “ten”;',
     'a Date that is missing, or not written like 2026-05-18.'] },
   { name: 'What stops the reading', text: [

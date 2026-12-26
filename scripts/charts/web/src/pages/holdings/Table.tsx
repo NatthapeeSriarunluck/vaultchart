@@ -31,10 +31,10 @@ const left = (D: PageProps['D']) => `The totals are of what is held now. What wa
 export function Table({ D }: PageProps) {
   const [view, setView] = useChoice<typeof VIEWS[number][0]>('view'), [set, setSet] = useChoice<SetName>('cols'), [period, setPeriod] = useChoice<HoldingPeriod>('r'), order = useChoice('sort');
   const views = <Seg label="View" items={VIEWS} value={view} onChange={setView} />;
-  if (!D.holdings.length) return <div className={PAGE}><EmptyState action={<Link to="/holdings/closed" className={cx(BTN, 'max-md:min-h-11')}>Open what was sold</Link>}>Nothing is held now.</EmptyState></div>;
+  if (!D.holdings.length) return <div className={PAGE}><EmptyState action={<Link to="/holdings/closed" className={BTN}>Open what was sold</Link>}>Nothing is held now.</EmptyState></div>;
   return <section aria-label="Holdings" className={cx(PAGE, 'gap-4')}>
     <Row>{views}{view === 'table' ? <Seg label="Columns" items={SETS} value={set} onChange={setSet} /> : <Seg label="Period" items={HOLDING_PERIODS} value={period} onChange={setPeriod} />}
-      <span className="ml-auto flex gap-2"><Link to="/plan" className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>Rebalance</Link><Csv name={`positions-${D.as_of}.csv`} rows={() => file(D)} /></span></Row>
+      <span className="ml-auto flex gap-2"><Link to="/plan" className={BTN}>Rebalance</Link><Csv name={`positions-${D.as_of}.csv`} rows={() => file(D)} /></span></Row>
     {view === 'bars' ? <HoldingBars D={D} period={period} /> : view === 'map' ? <HoldingMap D={D} period={period} /> : <div>
       {set === 'valuation' && <Covered F={D.fair} />}
       <Rows main name="Holdings" cols={columns(D)[set]} rows={holdingRows(D)} rowKey={r => r.ticker} order={order} usual={set === 'gain' || set === 'price' ? '-weight' : '-value'} foot={FOOT[set] ?? 'Total'} opens={r => r.ticker !== CASH} />

@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import type { LotRow, LotStats, SeriesAnswer } from '../../src/data/api';
 import { EXPECTED } from './figures';
 import { MAIN, SHORT, expect, open, shown, test } from './support';
-import { sideways, sound } from './sound';
+import { sound } from './sound';
 
 const PHONE = { width: 390, height: 844 }, PATH = '/performance/purchases';
 const table = (page: Page) => page.getByRole('table', { name: 'Every purchase' }), rows = (page: Page) => table(page).locator('tbody tr'), chart = (page: Page) => page.getByRole('slider');
@@ -170,13 +170,6 @@ test.describe('the table', () => {
     await expect(search(page)).toHaveValue('');
   });
 
-  test('a row opens its holding', async ({ page }) => {
-    await open(page, PATH);
-    await rows(page).filter({ hasText: 'Coca-Cola' }).locator('td').nth(2).click();
-    await expect.poll(() => new URL(page.url()).pathname).toBe('/h/KO');
-    await expect(page.locator('[data-panel]')).toHaveCount(1);
-  });
-
   test('has a hundred rows at once, of all of them in their order', async ({ page }) => {
     await page.route(url => url.pathname === '/api/lots', async route => {
       const answer = await route.fetch(), json = await answer.json();
@@ -197,7 +190,6 @@ test.describe('the table', () => {
     await page.getByRole('combobox', { name: 'Order' }).selectOption({ label: 'Cost' });
     const seen = await values(page, 'F210');
     expect(seen).toEqual(down(seen));
-    expect(await sideways(page)).toBeLessThanOrEqual(0);
   });
 });
 

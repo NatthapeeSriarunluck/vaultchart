@@ -124,7 +124,7 @@ def test_a_period_that_starts_before_the_first_trade_is_withheld_with_a_reason()
     month_row = period(a, "1M")
     for figure in (month_row["gain"], *month_row["returns"].values()):
         assert figure["value"] is None and "20 Apr 2026" in figure["withheld"]
-    assert returns(a, "1W") == pytest.approx((0.1, 0.1, 0.1))
+    assert returns(a, "1W") == pytest.approx((0.1, 0.1, 0.1))      # money-weighted too: as a yearly rate it would be in the thousands of percent
 
 
 # ---------- where each period starts ----------
@@ -156,12 +156,6 @@ def test_money_weighted_doubling_in_a_year():
     assert money_rate(100, 200, []) == pytest.approx(1.0)
     assert money_rate(0, 0, []) is None
     assert money_rate(100, 0, []) == money_rate(0, 0, [(1.0, 100)]) == -1             # money in, nothing back: all of it was lost
-
-
-def test_money_weighted_under_a_year_is_the_periods_own_rate():
-    # 10% in a week stays 10%; as a yearly rate it would be in the thousands of percent.
-    a = answer([trade("2026-04-20", "AAA", "BUY", 1, 100)], {"AAA": prices({"2026-04-20": 100, "2026-05-01": 110})})
-    assert value(period(a, "1W")["returns"]["money"]) == pytest.approx(0.10)
 
 
 def test_money_weighted_with_two_solutions_takes_the_one_nearest_zero():

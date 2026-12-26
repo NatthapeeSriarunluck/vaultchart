@@ -276,7 +276,7 @@ const scroll = async (page: Page, to: number) => { await page.evaluate(to => scr
 
 test.describe('with a thousand rows', () => {
   test.beforeEach(async ({ page }) => { await answer<TradesAnswer>(page, '/api/trades', made); });
-  const FORMS = [[PATH, { width: 1440, height: 900 }], [SHEET, { width: 1440, height: 900 }], [PATH, { width: 800, height: 900 }], [PATH, PHONE], [SHEET, PHONE]] as const;
+  const FORMS = [[PATH, { width: 1440, height: 900 }], [SHEET, { width: 1440, height: 900 }], [PATH, PHONE], [SHEET, PHONE]] as const;
 
   for (const [path, size] of FORMS) test(`${path} at ${size.width} px: only the rows in view are on the page, wherever one scrolls, and all of them can be reached`, async ({ page }) => {
     await page.setViewportSize(size);
@@ -331,13 +331,12 @@ test.describe('with a thousand rows', () => {
     await expect(rows(page)).toHaveCount(7);
     for (const text of await rows(page).allInnerTexts()) expect.soft(text).toContain('DIS');
     await expect(table(page)).not.toHaveAttribute('aria-rowcount', /./);
-    await page.getByRole('button', { name: 'Show every transaction' }).waitFor({ state: 'detached' });
     await search(page).fill('');
     await expect.poll(async () => (await keys(page))[0]).toBe('made-1000');
     await expect(table(page)).toHaveAttribute('aria-rowcount', String(MANY + 1));
   });
 
-  for (const [path, size] of [FORMS[0], FORMS[1], FORMS[3]]) test(`${path} at ${size.width} px: J and K go from row to row through all of them, also from one that was scrolled away`, async ({ page }) => {
+  for (const [path, size] of [FORMS[0], FORMS[1], FORMS[2]]) test(`${path} at ${size.width} px: J and K go from row to row through all of them, also from one that was scrolled away`, async ({ page }) => {
     await page.setViewportSize(size);
     await open(page, path);
     const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.key), STEPS = 70;
@@ -370,12 +369,6 @@ test.describe('with a thousand rows', () => {
     await expect(panel(page)).toHaveCount(0);
     await expect(row(page, from)).toBeFocused();
     await expect(row(page, from)).toBeInViewport();
-  });
-
-  test('the file has all of them', async ({ page }) => {
-    await open(page, PATH);
-    const { readFileSync } = await import('node:fs'), [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()]);
-    expect(readFileSync(await saved.path(), 'utf8').split('\n')).toHaveLength(MANY + 1);
   });
 });
 

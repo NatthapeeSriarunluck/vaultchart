@@ -66,6 +66,17 @@ def test_cash_rows_log_today_and_fall_back_to_the_log_when_webull_is_unreachable
     assert not live and [r["date"] for r in rows] == ["2026-01-01", "2026-01-01"]                        # yesterday's reading still stands
 
 
+def test_a_damaged_cash_log_is_kept_aside_and_a_new_one_begins(tmp_path, monkeypatch):
+    log = tmp_path / "webull_cash.json"
+    monkeypatch.setattr(webull, "CASH_LOG", log)
+    monkeypatch.setattr(webull, "fetch", lambda *a, **k: {"cash": {"USD": 5.5}})
+    log.write_text('{"2026-01-01": {"USD"', encoding="utf-8")
+    rows, live = cash_rows("key", "secret", "2026-01-02")
+    assert live and {r["date"] for r in rows} == {"2026-01-02"}
+    assert (tmp_path / "webull_cash.damaged.json").read_text(encoding="utf-8") == '{"2026-01-01": {"USD"' and "2026-01-02" in log.read_text(encoding="utf-8")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["webull_cash.damaged.json", "webull_cash.json"]
+
+
 def test_reading_again_adds_no_more_sdk_log_handlers(tmp_path, monkeypatch):
     """The SDK is faked: its TradeClient sets up logging the way webull-openapi-python-sdk 3.1.3 does."""
     log = logging.getLogger("webull.core")

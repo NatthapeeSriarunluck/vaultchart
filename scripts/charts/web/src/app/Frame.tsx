@@ -118,7 +118,7 @@ function useGiveBack(panel: string | undefined, path: string, named: (name: stri
 }
 
 const STILL = { average: 'Still at average cost', fifo: 'Still first in, first out' };
-const PRESS = cx(BTN, 'max-md:min-h-11');
+const PRESS = BTN;
 /** In place of a page that has nothing to show. */
 const Stopped = ({ error, children }: { error: string; children: ReactNode }) => <div role="alert" className="grid min-h-[60vh] place-content-center justify-items-center gap-4 p-10 text-center text-[13.5px] text-dim">{told(error)}<span className="flex justify-center gap-2">{children}</span></div>;
 /** Over the last good figures, when newer ones could not be read. */

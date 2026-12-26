@@ -50,9 +50,10 @@ test('in the panel J goes on to the candles of the next holding, and no letter i
   await page.keyboard.press('a'); await page.keyboard.press('+');
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await expect(words(page)).toContainText('AAPL');
+  const at = () => new URL(page.url()).pathname, from = at();
   await page.keyboard.press('j');
-  await expect(panel.getByRole('heading', { level: 2 })).not.toHaveText(/AAPL(?!80)/);
-  const ticker = new URL(page.url()).pathname.split('/').at(-1)!;
+  await expect.poll(at).not.toBe(from);
+  const ticker = at().split('/').at(-1)!;
   await expect(canvas(page)).toHaveAccessibleName(`Candle chart of ${ticker.replace(/\.BK$/, '')}`);
   await expect(words(page)).toContainText('The last price');
 });
