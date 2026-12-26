@@ -1,6 +1,6 @@
 // The `test` every browser spec uses: the clock stands at the fixture's own time, nothing may leave the two fixture
 // servers, and a page error or console error fails the test.
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page, type Request } from '@playwright/test';
 import type { Place, Step } from '../../src/figures/registry';
 
 export { expect };
@@ -16,10 +16,33 @@ async function fixture(page: Page, site: string): Promise<{ now: number; refused
 }
 const fixClock = async (page: Page, site: string) => page.clock.setFixedTime((await fixture(page, site)).now * 1000);
 
+/** The requests of a page that have no answer yet, how many there have been, and whether it has gone quiet since it was loaded. */
+const requests = new WeakMap<Page, { open: Set<Request>; made: number; quiet: boolean }>();
+function follow(page: Page) {
+  const seen = { open: new Set<Request>(), made: 0, quiet: false };
+  page.on('request', r => { seen.open.add(r); seen.made++; if (r.isNavigationRequest() && r.frame() === page.mainFrame()) seen.quiet = false; });
+  page.on('requestfinished', r => { seen.open.delete(r); });
+  page.on('requestfailed', r => { seen.open.delete(r); });
+  requests.set(page, seen);
+}
+/** Wait, once for each load, until every request has its answer and the page, having drawn it, asks for nothing more. The same as Playwright's
+ *  "networkidle", which adds half a second to every page a test opens. */
+async function quiet(page: Page) {
+  const seen = requests.get(page);
+  if (!seen) return page.waitForLoadState('networkidle');      // a page the test opened itself
+  await page.waitForLoadState('load');
+  for (let made = -1; !seen.quiet; seen.quiet = !seen.open.size && made === seen.made) {
+    await expect.poll(() => seen.open.size, { intervals: [10, 20, 20, 50], timeout: 30_000, message: 'requests without an answer' }).toBe(0);
+    made = seen.made;
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 50))));
+  }
+}
+
 export const test = base.extend<{ look: 'dark' | 'light' }>({
   look: ['dark', { option: true }],
   page: async ({ page, context, look }, use) => {
     const outside: string[] = [], errors: string[] = [];
+    follow(page);
     await context.route(url => /^https?:$/.test(url.protocol) && !SITES.includes(url.origin), route => { outside.push(route.request().url()); return route.abort(); });
     // The app never reads the body of this 404, so Chrome keeps the request open and the page never goes quiet.
     await context.route(url => url.pathname === '/auth/me', route => route.fulfill({ status: 404 }));
@@ -49,7 +72,7 @@ export const uncounted = (names: string[]) => names.map(name => name.replace(/(\
 /** Wait until the page has nothing left to load and its figures are on screen. */
 export async function shown(page: Page) {
   await expect(page.locator('main')).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  await quiet(page);
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
   await expect(page.getByText(/^(Loading|Working out).*…$/)).toHaveCount(0);
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);

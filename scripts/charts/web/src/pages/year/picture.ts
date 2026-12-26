@@ -17,7 +17,8 @@ export type Kept = { title: string; until: string; how: string; rows: { name: st
 export async function picture({ title, until, how, rows }: Kept): Promise<Blob> {
   const css = getComputedStyle(document.documentElement), token = (name: string) => css.getPropertyValue(name).trim(), serif = `${token('--font-serif')}`, sans = token('--font-sans');
   const TITLE = `400 44px ${serif}`, SAID = `400 26px ${serif}`, SMALL = `500 20px ${sans}`;
-  await Promise.all([TITLE, SAID, SMALL].map(font => document.fonts.load(font, title)));      // text on a canvas does not wait for its font
+  // Text on a canvas does not wait for its font. Only the first of each list is asked for: a stand-in the device lacks (Georgia, on Android) is an error here.
+  await Promise.all([TITLE, SAID, SMALL].map(font => document.fonts.load(font.split(',')[0], title)));
   const canvas = document.createElement('canvas'), g = canvas.getContext('2d')!, room = WIDE - 2 * EDGE - NAME;
   g.font = SAID;
   const said = rows.map(row => wrapped(row.text, room, text => g.measureText(text).width)), top = EDGE + 100, high = top + said.reduce((sum, lines) => sum + lines.length * LINE + 2 * GAP, 0) + EDGE + LINE;
