@@ -102,7 +102,7 @@ jobs:
           npm ci --prefix scripts/charts/web
           cd scripts/charts/web && npx playwright install --with-deps --no-shell chromium
           mkdir -p ~/.fonts # the title font of the app has a stand-in until it is loaded: Georgia, or on Linux Gelasio, which is as wide
-          curl -sSfL --retry 3 -o ~/.fonts/Gelasio.ttf 'https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/gelasio/Gelasio%5Bwght%5D.ttf'
+          curl -sSfL --retry 7 -o ~/.fonts/Gelasio.ttf 'https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/gelasio/Gelasio%5Bwght%5D.ttf'
 
       - name: Browser tests
         run: |
