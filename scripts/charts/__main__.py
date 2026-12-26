@@ -557,7 +557,8 @@ def load_desk(indexes):
         """The same history with today's price in it, for what is held now, without reading all of it again."""
         if not hist or symbol.endswith(FUND):
             return hist
-        fresh = cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"}))
+        read_at = _cache.get(("hist", symbol, start), (0,))[0]     # a whole history just read has these days already
+        fresh = cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"})) if symbol == "THB=X" or outside.now() - read_at >= DESK_EVERY else None
         if fresh:
             hist = {**hist, "closes": {**hist["closes"], **fresh["closes"]}}
         # A US share's day starts with pre-market: that price opens the new day, and after-hours carries the day just closed.

@@ -395,15 +395,41 @@ def test_the_trades_of_one_symbol_apply_a_split_older_than_two_years(live):
     assert (trade["qty"], trade["price"]) == (30, 10)                             # 3 x 10 shares at 100 / 10
 
 
-def test_a_holding_that_looks_sold_out_before_its_split_still_gets_todays_price(live):
+def later(monkeypatch, server, seconds):
+    now = server.outside.now() + seconds
+    monkeypatch.setattr(server.outside, "now", lambda: now)
+
+
+def test_a_holding_that_looks_sold_out_before_its_split_still_gets_todays_price(live, monkeypatch):
     live.closes["AAA.BK"] = {"2026-01-05": 100.0, "2026-05-19": 24.0}
     live.newer["AAA.BK"] = {"2026-05-20": 25.0}
     live.splits["AAA.BK"] = [("2026-03-02", 4)]
     live.rows = ["2026-01-05,AAA.BK,Buy,10,100,0,THB,", "2026-04-01,AAA.BK,Sell,10,30,0,THB,"]     # 10 bought, 10 sold, 30 still held
     assert live.server.sync_sheet(True)["ok"]
+    live.server.portfolio_route("/api/portfolio", {})
+    later(monkeypatch, live.server, 21)                  # the last five days are read once the whole history is not new
     answer = live.server.portfolio_route("/api/portfolio", {})
     (held,) = answer["holdings"]
     assert held["shares"]["value"] == 30 and held["price"]["value"] == 25 and held["value"]["value"] == 750
+
+
+def test_the_last_five_days_are_not_read_right_after_the_whole_history(live, monkeypatch):
+    live.closes.update({symbol: {"2026-05-18": 10.0} for symbol in ("SPY", "QQQ")})
+    server, asked, real = one_holding(live), [], live.server.fetch
+
+    def count(path, params):
+        symbol = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+        if params.get("range") == "5d" and symbol in live.closes:     # not what valuing the models asks for
+            asked.append(symbol)
+        return real(path, params)
+
+    monkeypatch.setattr(server, "fetch", count)
+    server.portfolio_route("/api/portfolio", {})
+    assert asked == ["THB=X"]                            # every baht figure depends on it
+    asked.clear()
+    later(monkeypatch, server, 21)
+    server.portfolio_route("/api/portfolio", {})
+    assert sorted(asked) == ["AAA.BK", "QQQ", "SPY", "THB=X"]
 
 
 def test_the_list_of_holdings_has_shares_after_a_split():
