@@ -598,8 +598,8 @@ def last_close(code):
 
 def journal_file():
     """The entries of journal.json; none while there is no such file, None when it cannot be read."""
-    path = outside.file("journal.json") or MEMOS / "journal.json"
     try:
+        path = outside.file("journal.json") or MEMOS / "journal.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     except (OSError, ValueError):
         return None

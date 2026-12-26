@@ -8,7 +8,9 @@ import os
 import shutil
 import socket
 import tempfile
+import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -48,9 +50,52 @@ def data_folder(default):
     return Path(os.environ.get("VAULTCHART_DATA") or default)
 
 
+# The owner's own memos and valuation models. The copies in this repo are samples, so the hosted app reads the real ones from a private GitHub repo:
+# PRIVATE_DATA_REPO ("owner/name") says which, PRIVATE_DATA_TOKEN is a token that can only read its contents.
+PRIVATE = {"theses.json": "scripts/thesis/theses.json", "journal.json": "scripts/thesis/journal.json",
+           "assumptions.json": "scripts/valuation/assumptions.json", "watchlist.json": "scripts/valuation/watchlist.json"}
+KEPT = 600                      # seconds a private file is used before it is read again
+_private, _private_lock = {}, threading.Lock()
+
+
+def _read_private(name, folder):
+    """The path of a fresh copy of one private file. A failed reading keeps the last good copy; without one it raises OSError."""
+    with _private_lock:
+        read, path = _private.get(name, (None, folder / name))
+        if read is not None and now() - read < KEPT:
+            return path
+        request = urllib.request.Request(f"https://api.github.com/repos/{os.environ['PRIVATE_DATA_REPO']}/contents/{PRIVATE[name]}", headers={
+            "Authorization": f"Bearer {os.environ.get('PRIVATE_DATA_TOKEN', '')}", "Accept": "application/vnd.github.raw+json", "User-Agent": "vaultchart"})
+        try:
+            with open_url(request, timeout=10) as answer:
+                body = answer.read()
+            folder.mkdir(parents=True, exist_ok=True)
+            fresh = path.with_suffix(".new")
+            fresh.write_bytes(body)
+            fresh.replace(path)
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and name == "journal.json":        # there is none until the first entry is written
+                path.unlink(missing_ok=True)
+            elif read is None:
+                raise OSError(f"the private file {name} could not be read (GitHub said {e.code})") from None
+        except OSError:
+            if read is None:
+                raise
+        _private[name] = (now(), path)
+        return path
+
+
 def file(name):
-    """The fixture's own version of a data file (the valuation models, the memos), or None to use the repo's."""
-    return fixture.path(name) if fixture else None
+    """The version of a data file (the valuation models, the memos) to use in place of the repo's, or None to use the repo's.
+
+    That is the fixture's, or the owner's private one. A hosted copy with no private repo set gets a path where nothing is: samples must not pass for real."""
+    if fixture:
+        return fixture.path(name)
+    if name not in PRIVATE:
+        return None
+    if os.environ.get("PRIVATE_DATA_REPO"):
+        return _read_private(name, Path(tempfile.gettempdir()) / "vaultchart-private")
+    return Path(tempfile.gettempdir()) / "vaultchart-private-not-set" / name if os.environ.get("VERCEL_ENV") == "production" else None
 
 
 def _refuse_outside():
