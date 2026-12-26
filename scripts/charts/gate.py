@@ -1,8 +1,9 @@
 """The pass/fail check for the Vaultchart redesign. Exit 0 = pass, 1 = fail.
 
 Usage (from the repo root):
-  scripts/py -m scripts.charts.gate [--quick] [base]     base defaults to origin/main; --quick leaves out the browser tests,
-                                                         which take a quarter of an hour (GitHub runs that one, .github/workflows/ci.yml)
+  scripts/py -m scripts.charts.gate [--quick | --all] [base]     base defaults to origin/main; --quick leaves out the browser tests,
+                                                         which take a quarter of an hour (GitHub runs that one, .github/workflows/ci.yml);
+                                                         --all repeats the spec files that passed already on exactly these files too
 
 A full pass of a clean checkout is noted in .git/vaultchart-gate-passed, where .claude/hooks/gate-before-merge.sh looks before Claude merges.
 
@@ -83,7 +84,7 @@ def run(command):
     return done.returncode == 0, f"{time.monotonic() - start:.0f}s", done.stdout
 
 
-def main(base="origin/main", quick=False):
+def main(base="origin/main", quick=False, everything=False):
     try:
         base = git("rev-parse", "--verify", base + "^{commit}").strip()
     except subprocess.CalledProcessError:
@@ -120,8 +121,9 @@ def main(base="origin/main", quick=False):
         check("whole app", False, "not measured: the build failed")
     else:
         if not quick:
-            ok, took, output = run([sys.executable, "-m", "scripts.charts.browser"])
-            check("browser tests", ok, took, output)
+            ok, took, output = run([sys.executable, "-m", "scripts.charts.browser", *([] if everything else ["--new"])])
+            left_out = next((line for line in output.splitlines() if "have passed already" in line), "")
+            check("browser tests", ok, f"{took}  {left_out}".rstrip(), output)
         dist = ROOT / DIST
         try:
             files = first_screen(dist)
@@ -143,10 +145,10 @@ def clean_commit():
     return None if git("status", "--porcelain").strip() else git("rev-parse", "HEAD").strip()
 
 
-def noted(*base, quick=False):
+def noted(*base, quick=False, everything=False):
     """The gate, and a note of the commit when all of it has passed on just that commit."""
     commit = clean_commit()
-    code = main(*base, quick=quick)
+    code = main(*base, quick=quick, everything=everything)
     if code == 0 and not quick and commit and commit == clean_commit():
         with open(Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "vaultchart-gate-passed", "a", encoding="utf-8") as notes:
             notes.write(commit + "\n")
@@ -154,7 +156,7 @@ def noted(*base, quick=False):
 
 
 if __name__ == "__main__":
-    given = [a for a in sys.argv[1:] if a != "--quick"]
+    given = [a for a in sys.argv[1:] if a not in ("--quick", "--all")]
     if len(given) > 1 or any(a.startswith("-") for a in given):
         sys.exit(__doc__)
-    sys.exit(noted(*given, quick="--quick" in sys.argv))
+    sys.exit(noted(*given, quick="--quick" in sys.argv, everything="--all" in sys.argv))

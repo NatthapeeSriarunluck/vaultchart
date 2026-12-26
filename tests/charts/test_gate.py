@@ -150,6 +150,15 @@ def test_a_quick_gate_runs_all_but_the_browser_tests_and_says_so(repo, monkeypat
     assert out.endswith("GATE PASSED, but the browser tests were left out\n")
 
 
+@pytest.mark.parametrize("everything, last", [(False, "--new"), (True, "scripts.charts.browser")])
+def test_the_gate_says_which_spec_files_it_left_out_and_can_run_all(repo, monkeypatch, capsys, everything, last):
+    ran = []
+    monkeypatch.setattr(gate, "run", lambda command: (ran.append(command) or True, "0s", "3 of 4 spec files have passed already on exactly this\nmore"))
+    assert main(everything=everything) == 0
+    assert [command[-1] for command in ran if "scripts.charts.browser" in command] == [last]
+    assert "PASS  browser tests  0s  3 of 4 spec files have passed already" in capsys.readouterr().out
+
+
 def test_a_first_screen_exactly_at_the_limit_passes_and_a_byte_over_fails(repo, monkeypatch, capsys):
     kb = size_kb(first_screen(gate.ROOT / gate.DIST))
     monkeypatch.setattr(gate, "FIRST_KB", kb)
@@ -209,7 +218,7 @@ def test_only_a_full_pass_of_a_clean_checkout_is_noted(tmp_path, monkeypatch, co
     if dirty:
         (tmp_path / "new.txt").touch()
     monkeypatch.setattr(gate, "ROOT", tmp_path)
-    monkeypatch.setattr(gate, "main", lambda base="origin/main", quick=False: code)
+    monkeypatch.setattr(gate, "main", lambda base="origin/main", quick=False, everything=False: code)
     assert gate.noted(quick=quick) == code
     notes = tmp_path / ".git/vaultchart-gate-passed"
     assert (notes.read_text().split() if notes.exists() else []) == ([gate.git("rev-parse", "HEAD").strip()] if noted else [])
