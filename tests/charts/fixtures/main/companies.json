@@ -1,0 +1,188 @@
+{
+ "AAPL": {
+  "market_cap": 4210000000000.0,
+  "pe": 34.6,
+  "forward_pe": 30.2,
+  "ev_ebitda": 25.7,
+  "growth": 0.083,
+  "consensus": "buy",
+  "earnings": {
+   "date": "2026-07-30",
+   "hour": "amc",
+   "eps": 1.71,
+   "revenue": 102000000000.0
+  },
+  "pe_quarters": [
+   "34.6",
+   "31.2",
+   "33.8",
+   "36.1",
+   "28.4",
+   "30.9",
+   "33.1",
+   "29.6",
+   "27.2",
+   "24.8",
+   "28.9",
+   "32.7",
+   "31.4"
+  ],
+  "fcf_quarters": [
+   "37.9",
+   "33.5",
+   "36.2",
+   "38.8",
+   "30.1",
+   "32.6",
+   "-",
+   "31.9",
+   "29.4",
+   "26.3",
+   "30.7",
+   "34.4"
+  ],
+  "news": [
+   {
+    "title": "Invented headline: a new phone colour",
+    "publisher": "Fixture Wire",
+    "link": "https://news.fixture/1-fixture-wire",
+    "hours_ago": 3
+   },
+   {
+    "title": "Invented headline: services revenue grows",
+    "publisher": "Sample Times",
+    "link": "https://news.fixture/2-sample-times",
+    "hours_ago": 27
+   },
+   {
+    "title": "Invented headline: a store reopens",
+    "publisher": "Fixture Wire",
+    "link": "https://news.fixture/3-fixture-wire",
+    "hours_ago": 74
+   }
+  ]
+ },
+ "NVDA": {
+  "market_cap": 1360000000000.0,
+  "pe": 41.8,
+  "forward_pe": 29.5,
+  "ev_ebitda": 36.4,
+  "growth": 0.62,
+  "consensus": "strong_buy",
+  "earnings": {
+   "date": "2026-05-27",
+   "hour": "amc",
+   "eps": 0.93,
+   "revenue": 44000000000.0
+  },
+  "pe_quarters": [
+   "41.8",
+   "52.3",
+   "48.7",
+   "61.4",
+   "55.9",
+   "70.2",
+   "66.1",
+   "58.8",
+   "49.6",
+   "44.9",
+   "73.5"
+  ],
+  "fcf_quarters": [
+   "45.1",
+   "60.2",
+   "57.3",
+   "66.8",
+   "59.9",
+   "74.6",
+   "70.3",
+   "62.2",
+   "55.7"
+  ],
+  "news": [
+   {
+    "title": "Invented headline: a chip ships early",
+    "publisher": "Sample Times",
+    "link": "https://news.fixture/1-sample-times",
+    "hours_ago": 9
+   }
+  ]
+ },
+ "KO": {
+  "market_cap": 284000000000.0,
+  "pe": 24.1,
+  "forward_pe": 22.0,
+  "ev_ebitda": 20.3,
+  "growth": 0.031,
+  "consensus": "hold",
+  "earnings": {
+   "date": "2026-07-21",
+   "hour": "bmo",
+   "eps": 0.84,
+   "revenue": 12500000000.0
+  },
+  "pe_quarters": [
+   "24.1",
+   "25.2",
+   "26.8",
+   "24.9",
+   "23.7",
+   "27.4",
+   "28.1",
+   "26.0",
+   "25.5"
+  ],
+  "news": []
+ },
+ "TSLA": {
+  "market_cap": 1160000000000.0,
+  "pe": 188.0,
+  "forward_pe": 142.0,
+  "ev_ebitda": 71.0,
+  "growth": -0.027,
+  "consensus": "hold",
+  "earnings": {
+   "date": "2026-07-22",
+   "hour": "amc",
+   "eps": 0.52,
+   "revenue": 24100000000.0
+  },
+  "pe_quarters": [
+   "188.0",
+   "-",
+   "96.0",
+   "102.0"
+  ],
+  "news": []
+ },
+ "V": {
+  "market_cap": 650000000000.0,
+  "pe": 31.9,
+  "forward_pe": 26.8,
+  "ev_ebitda": 24.6,
+  "growth": 0.112,
+  "consensus": "buy",
+  "news": []
+ },
+ "MSFT": {
+  "market_cap": 3750000000000.0,
+  "pe": 35.2,
+  "forward_pe": 30.9,
+  "ev_ebitda": 23.8,
+  "growth": 0.151,
+  "consensus": "strong_buy",
+  "earnings": {
+   "date": "2026-07-28",
+   "hour": "amc",
+   "eps": 3.96,
+   "revenue": 79000000000.0
+  },
+  "news": []
+ },
+ "GE": {
+  "market_cap": 320000000000.0,
+  "pe": 44.0,
+  "consensus": "buy",
+  "news": []
+ }
+}

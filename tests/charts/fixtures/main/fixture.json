@@ -1,0 +1,14 @@
+{
+  "about": "The main fixture: 16 months of an invented portfolio. It is the evening of 20 May 2026 in Bangkok, before Wall Street opens.",
+  "now": "2026-05-20T19:30:00+07:00",
+  "keys": {
+    "SHEET_CSV_URL": "https://sheet.fixture/ledger.csv",
+    "SHEET_PORTFOLIOS_CSV_URL": "https://sheet.fixture/portfolios.csv",
+    "WEBULL_APP_KEY": "fixture",
+    "WEBULL_APP_SECRET": "fixture",
+    "FINNHUB_API_KEY": "fixture",
+    "LOGO_DEV_KEY": "pk_fixture"
+  },
+  "published": {"demoeq.pdf": "Fri, 08 May 2026 03:00:00 GMT"},
+  "logos": ["AAPL", "NVDA", "KO", "btc"]
+}

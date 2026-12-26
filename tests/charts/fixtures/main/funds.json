@@ -1,0 +1,26 @@
+{
+  "lists": {
+    "WORLD": {
+      "name": "Sample Funds, the daily holdings of Demo World",
+      "url": "https://lists.fixture/world.html",
+      "reads": "corgi"
+    },
+    "DEMOEQ": {
+      "name": "Demo Asset, the largest of DEMOEQ",
+      "url": "https://lists.fixture/demoeq.pdf",
+      "reads": "lhfund",
+      "inside": {
+        "Demo World Fund (A)": "WORLD"
+      }
+    }
+  },
+  "funds": {
+    "VT": {
+      "list": "WORLD",
+      "instead": "Demo World, which follows the same index"
+    },
+    "DEMOEQ.BKFUND": {
+      "list": "DEMOEQ"
+    }
+  }
+}

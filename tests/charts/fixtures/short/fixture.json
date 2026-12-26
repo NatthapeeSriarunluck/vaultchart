@@ -1,0 +1,12 @@
+{
+  "about": "The short fixture: ten weeks of history and no deposits on record, so figures that need more time or cash are withheld. It borrows prices and companies from the main fixture.",
+  "now": "2026-05-20T19:30:00+07:00",
+  "base": "../main",
+  "keys": {
+    "SHEET_CSV_URL": "https://sheet.fixture/ledger.csv",
+    "SHEET_PORTFOLIOS_CSV_URL": "https://sheet.fixture/portfolios.csv",
+    "FINNHUB_API_KEY": "fixture",
+    "LOGO_DEV_KEY": "pk_fixture"
+  },
+  "logos": []
+}

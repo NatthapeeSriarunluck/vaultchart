@@ -1,0 +1,42 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/newsreader";
+@import "./ds/tokens.css";
+
+/* Stands in for Newsreader until it is here, and is as wide and as high, so that its arrival moves nothing. Worked out from the two font files:
+   the sentence of Home and the titles are 97.53 em wide in Newsreader 400 and 101.02 em in Georgia, 0.9655 of it. Newsreader's line goes from
+   0.735 em above to 0.265 em below; the size above scales these as well, so they are divided by it. Gelasio has Georgia's widths, for Linux. */
+@font-face { font-family: "Newsreader stand-in"; src: local("Georgia"), local("Gelasio"); size-adjust: 96.55%; ascent-override: 76.13%; descent-override: 27.45%; line-gap-override: 0%; }
+
+[data-theme="light"] body { color-scheme: light; }
+
+html { scroll-padding: 76px 0; }      /* what the keyboard moves to is not left under the bars */
+.vc-bar * { scroll-margin-top: -76px; }      /* and what is in the bar is in sight already, so the page stays where it is */
+body, #root { min-height: 100dvh; }
+body {
+  margin: 0; background: var(--color-bg); color: var(--color-text);
+  font-family: var(--font-sans); font-size: 13px; line-height: 1.35;
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; color-scheme: dark;
+}
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--color-acc); outline-offset: 1px; }
+:is(main, [data-panel]):focus { outline: none; }      /* all of the page, or the panel: the focus only rests there */
+tr:focus { outline: 2px solid var(--color-acc); outline-offset: -2px; }      /* the row J and K have reached */
+@layer base { dialog { margin: auto; max-height: 86vh; background: var(--color-panel); color: var(--color-text); border: 1px solid var(--color-line); border-radius: var(--radius-window); padding: 0; box-shadow: var(--shadow-float); } }      /* in a layer, so that a class on a window can say otherwise */
+dialog::backdrop { background: #0009; }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-dim) 40%, transparent) transparent; }
+.vc-card { border: 1px solid var(--color-line); border-radius: var(--radius-card); }
+.up { color: var(--color-up); }
+.down { color: var(--color-down); }
+.vc-est { color: var(--color-text); text-decoration: underline dotted 1px; text-underline-offset: .22em; }      /* an estimate */
+/* A large figure is `--most`, or smaller where it would not fit: `--n` is how wide it is in em of its own size (ds/Figure.tsx). */
+.vc-fit { container-type: inline-size; }
+.vc-fit > * { display: flex; align-items: center; height: 100%; font-size: min(var(--most), 100cqi / var(--n)); }
+/* What moves is in ds/Motion.tsx. Nothing moves or fades for people who ask for less motion. */
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+/* On a phone a wide table scrolls inside its own strip: at most half a screen tall, with its headings pinned. */
+@media (max-width: 719.98px) {
+  .vc-strip { max-height: 48vh; overscroll-behavior-x: contain; }
+  .vc-strip thead th { position: sticky; top: 0; z-index: 1; background: var(--color-panel); }
+}

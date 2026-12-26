@@ -1,0 +1,26 @@
+{
+  "lists": {
+    "SPY": {
+      "name": "State Street, the daily holdings of SPY",
+      "url": "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-spy.xlsx",
+      "reads": "ssga"
+    },
+    "EUV": {
+      "name": "Corgi, the daily holdings of EUV",
+      "url": "https://corgiam.com/euv",
+      "reads": "corgi"
+    },
+    "LHPHOTONICS": {
+      "name": "LH Fund, the five largest of LHPHOTONICS",
+      "url": "https://www.lhfund.co.th/api/storage/documents/fund-documents/LHPHOTONICS/LHPHOTONICS_08-top5-holdings.pdf",
+      "reads": "lhfund",
+      "inside": { "Corgi Lithography & Semiconductor photonics ETF": "EUV" }
+    }
+  },
+  "funds": {
+    "SPY": { "list": "SPY" },
+    "VOO": { "list": "SPY", "instead": "SPY, which follows the same index" },
+    "TLUS500-UH-X.BKFUND": { "list": "SPY", "instead": "SPY, which follows the same index" },
+    "LHPHOTONICS.BKFUND": { "list": "LHPHOTONICS" }
+  }
+}

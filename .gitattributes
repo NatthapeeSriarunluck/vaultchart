@@ -1,0 +1,9 @@
+# Same line endings on macOS and Windows: text files are stored and checked out with LF.
+# (CRLF breaks bash scripts and the husky hook, and makes wiki diffs noisy.)
+* text=auto eol=lf
+
+# Leave source material and data exports byte-for-byte as committed.
+raw/** -text
+*.csv -text
+*.xlsx binary
+*.pdf binary

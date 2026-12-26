@@ -1,0 +1,25 @@
+# What Vercel's build can see: Vaultchart, and what the checks of a preview need (scripts/charts/vercel_checks.sh).
+# Everything else in this repo (research, statements, wiki, raw sources) is gone before the build starts.
+# The app itself gets less: excludeFiles in vercel.json leaves out what only the checks read.
+/*
+!/api
+!/middleware.js
+!/vercel.json
+!/.vercelignore
+!/scripts
+!/tests
+!/pytest.ini
+!/GLOSSARY.md
+!/docs
+/docs/*
+!/docs/vaultchart
+!/.claude
+/.claude/*
+!/.claude/hooks
+!/Statements
+/Statements/*
+!/Statements/Scripts
+node_modules
+__pycache__
+scripts/charts/holdings.json
+scripts/charts/trades.json

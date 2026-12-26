@@ -1,0 +1,113 @@
+name: CI
+
+# Only started by hand: Actions > CI > Run workflow. The checks of a pull request run in the preview that Vercel builds of it, which is free
+# (scripts/charts/vercel_checks.sh), because this repository has used up the computing a month that GitHub gives it. A minute of Linux costs
+# 0.006 dollars, of Windows 0.010 and of macOS 0.062, and every job is rounded up to a whole minute. The browser tests run on one's own
+# machine before a merge (scripts/py -m scripts.charts.gate).
+on:
+  workflow_dispatch:
+    inputs:
+      browser:
+        description: "The browser tests too (an hour or more, about 0.50 dollars)"
+        type: boolean
+        default: false
+      systems:
+        description: "The Python tests on Windows and macOS too (about 0.30 dollars)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BASE: ${{ github.event_name == 'push' && github.event.before || 'origin/main' }} # on main, origin/main is the commit being tested: compare with the one before the push instead
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the gate compares with an earlier commit
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: scripts/charts/web/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          pip install pytest pyyaml openpyxl
+          npm ci --prefix scripts/charts/web
+
+      - name: Vaultchart gate without the browser tests
+        run: scripts/py -m scripts.charts.gate --quick "$BASE"
+
+  browser:
+    if: github.event_name == 'workflow_dispatch' && inputs.browser
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: scripts/charts/web/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm ci --prefix scripts/charts/web
+          cd scripts/charts/web && npx playwright install --with-deps chromium
+
+      - name: Browser tests
+        run: |
+          npm run build --prefix scripts/charts/web
+          scripts/py -m scripts.charts.browser
+
+      - name: Keep the browser test traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultchart-test-results # the fixtures are invented, so nothing private is in them
+          path: scripts/charts/web/test-results
+          retention-days: 3 # storage has a limit of its own
+
+  python-tests:
+    if: github.event_name == 'workflow_dispatch' && inputs.systems
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python tests (through the cross-platform launcher)
+        run: |
+          pip install pytest pyyaml openpyxl
+          scripts/py -m pytest -q

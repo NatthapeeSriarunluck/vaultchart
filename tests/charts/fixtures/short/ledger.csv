@@ -1,0 +1,6 @@
+Date,Ticker,Action,Shares,Price,Commission,Currency,Broker,Note,Time
+2026-03-11,KO,Buy,6.15,73.92,0.94,USD,Webull,,
+2026-03-30,DEMOEQ.BKFUND,Buy,812.75,12.5835,0,THB,Krungsri,,
+2026-04-02,DEMOGONE.BKFUND,Buy,150.5,10.12,0,THB,Krungsri,no price source lists it,
+2026-04-20,AAPL80.BK,Buy,275,26.4,11.35,THB,Dime,,
+2026-05-06,KO,Sell,1.95,67.65,0.88,USD,Webull,,

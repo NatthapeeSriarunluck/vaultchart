@@ -1,0 +1,45 @@
+{
+ "account": "FIXTURE01",
+ "total_value": 7342.18,
+ "total_currency": "USD",
+ "cash": {
+  "USD": 1312.47
+ },
+ "positions": [
+  {
+   "symbol": "AAPL",
+   "currency": "USD",
+   "quantity": "14.2",
+   "cost_price": "239.61",
+   "last_price": "285.00"
+  },
+  {
+   "symbol": "NVDA",
+   "currency": "USD",
+   "quantity": "10.5",
+   "cost_price": "27.69",
+   "last_price": "56.00"
+  },
+  {
+   "symbol": "KO",
+   "currency": "USD",
+   "quantity": "11.9",
+   "cost_price": "71.09",
+   "last_price": "66.00"
+  },
+  {
+   "symbol": "TSLA",
+   "currency": "USD",
+   "quantity": "1.15",
+   "cost_price": "395.81",
+   "last_price": "362.00"
+  },
+  {
+   "symbol": "V",
+   "currency": "USD",
+   "quantity": "1.5",
+   "cost_price": "330.68",
+   "last_price": "337.00"
+  }
+ ]
+}

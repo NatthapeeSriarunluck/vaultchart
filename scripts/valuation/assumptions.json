@@ -1,0 +1,358 @@
+{
+ "as_of": "2026-05-04",
+ "base_year": 2025,
+ "horizon": 5,
+ "hurdle": 0.15,
+ "methods": {
+  "eps_multiple": {
+   "name": "Earnings x multiple",
+   "stage": "Mature",
+   "idea": "Invented.",
+   "formula": "earnings x multiple",
+   "fits": "",
+   "misleads": ""
+  },
+  "midcycle": {
+   "name": "Mid-cycle earnings",
+   "stage": "Cyclical",
+   "idea": "Invented.",
+   "formula": "mid-cycle earnings x multiple",
+   "fits": "",
+   "misleads": ""
+  }
+ },
+ "stocks": {
+  "AAPL": {
+   "name": "Apple",
+   "method": "eps_multiple",
+   "price": 281.4,
+   "r": 0.09,
+   "shares": 14.7,
+   "share_growth": -0.03,
+   "history": {
+    "label": "Revenue",
+    "years": [
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "values": [
+     394,
+     383,
+     391,
+     425
+    ]
+   },
+   "now_label": "2025",
+   "notes": [
+    "Invented for the fixture."
+   ],
+   "scenarios": [
+    {
+     "name": "Bear",
+     "prob": 0.2,
+     "story": "Invented bear case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 425,
+       "growth": [
+        0.07,
+        0.07,
+        0.07,
+        0.07,
+        0.07
+       ],
+       "margin": 0.25
+      }
+     ],
+     "multiple": 28,
+     "net_cash": 50
+    },
+    {
+     "name": "Base",
+     "prob": 0.55,
+     "story": "Invented base case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 425,
+       "growth": [
+        0.135,
+        0.135,
+        0.135,
+        0.135,
+        0.135
+       ],
+       "margin": 0.27
+      }
+     ],
+     "multiple": 34,
+     "net_cash": 60
+    },
+    {
+     "name": "Bull",
+     "prob": 0.25,
+     "story": "Invented bull case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 425,
+       "growth": [
+        0.17,
+        0.17,
+        0.17,
+        0.17,
+        0.17
+       ],
+       "margin": 0.29
+      }
+     ],
+     "multiple": 36,
+     "net_cash": 70
+    }
+   ]
+  },
+  "KO": {
+   "name": "Coca-Cola",
+   "method": "eps_multiple",
+   "price": 67.2,
+   "r": 0.08,
+   "shares": 4.3,
+   "share_growth": -0.005,
+   "history": {
+    "label": "Revenue",
+    "years": [
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "values": [
+     43,
+     45.8,
+     47.1,
+     48.2
+    ]
+   },
+   "now_label": "2025",
+   "notes": [
+    "Invented for the fixture."
+   ],
+   "scenarios": [
+    {
+     "name": "Bear",
+     "prob": 0.25,
+     "story": "Invented bear case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 48.2,
+       "growth": [
+        0.02,
+        0.02,
+        0.02,
+        0.02,
+        0.02
+       ],
+       "margin": 0.21
+      }
+     ],
+     "multiple": 17,
+     "net_cash": -30
+    },
+    {
+     "name": "Base",
+     "prob": 0.5,
+     "story": "Invented base case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 48.2,
+       "growth": [
+        0.05,
+        0.05,
+        0.05,
+        0.05,
+        0.05
+       ],
+       "margin": 0.24
+      }
+     ],
+     "multiple": 22,
+     "net_cash": -28
+    },
+    {
+     "name": "Bull",
+     "prob": 0.25,
+     "story": "Invented bull case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 48.2,
+       "growth": [
+        0.07,
+        0.07,
+        0.07,
+        0.07,
+        0.07
+       ],
+       "margin": 0.26
+      }
+     ],
+     "multiple": 24,
+     "net_cash": -25
+    }
+   ]
+  },
+  "TSLA": {
+   "name": "Tesla",
+   "method": "eps_multiple",
+   "price": 371.0,
+   "r": 0.11,
+   "shares": 3.3,
+   "share_growth": 0.01,
+   "history": {
+    "label": "Revenue",
+    "years": [
+     2022,
+     2023,
+     2024,
+     2025
+    ],
+    "values": [
+     81.5,
+     96.8,
+     97.7,
+     94.8
+    ]
+   },
+   "now_label": "2025",
+   "notes": [
+    "Invented for the fixture."
+   ],
+   "scenarios": [
+    {
+     "name": "Bear",
+     "prob": 0.35,
+     "story": "Invented bear case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 94.8,
+       "growth": [
+        0.04,
+        0.04,
+        0.04,
+        0.04,
+        0.04
+       ],
+       "margin": 0.05
+      }
+     ],
+     "multiple": 25,
+     "net_cash": 20
+    },
+    {
+     "name": "Base",
+     "prob": 0.45,
+     "story": "Invented base case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 94.8,
+       "growth": [
+        0.16,
+        0.16,
+        0.16,
+        0.16,
+        0.16
+       ],
+       "margin": 0.1
+      }
+     ],
+     "multiple": 40,
+     "net_cash": 25
+    },
+    {
+     "name": "Bull",
+     "prob": 0.2,
+     "story": "Invented bull case.",
+     "segments": [
+      {
+       "name": "All",
+       "base": 94.8,
+       "growth": [
+        0.3,
+        0.3,
+        0.3,
+        0.3,
+        0.3
+       ],
+       "margin": 0.15
+      }
+     ],
+     "multiple": 45,
+     "net_cash": 30
+    }
+   ]
+  },
+  "NVDA": {
+   "name": "NVIDIA",
+   "method": "midcycle",
+   "price": 54.8,
+   "r": 0.11,
+   "shares": 24.4,
+   "years_to_midcycle": 3,
+   "cash_years": 1.5,
+   "net_cash_now": 52.0,
+   "history": {
+    "label": "Revenue",
+    "years": [
+     2023,
+     2024,
+     2025
+    ],
+    "values": [
+     27,
+     61,
+     130
+    ]
+   },
+   "now_label": "2025",
+   "notes": [
+    "Invented for the fixture."
+   ],
+   "scenarios": [
+    {
+     "name": "Bear",
+     "prob": 0.3,
+     "story": "Invented bear case.",
+     "revenue": 95,
+     "margin": 0.38,
+     "multiple": 20,
+     "peak_cash": 40
+    },
+    {
+     "name": "Base",
+     "prob": 0.45,
+     "story": "Invented base case.",
+     "revenue": 150,
+     "margin": 0.46,
+     "multiple": 24,
+     "peak_cash": 90
+    },
+    {
+     "name": "Bull",
+     "prob": 0.25,
+     "story": "Invented bull case.",
+     "revenue": 230,
+     "margin": 0.52,
+     "multiple": 26,
+     "peak_cash": 140
+    }
+   ]
+  }
+ }
+}

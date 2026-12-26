@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+# Runs Python the same way on macOS and Windows (Git Bash).
+# macOS ships `python3` (often no `python`); Windows ships `python` plus a fake
+# `python3` that only opens the Microsoft Store. Use the first one that really runs.
+# PYTHONUTF8=1 makes Windows read and write files as UTF-8, like macOS does.
+export PYTHONUTF8=1
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c "" >/dev/null 2>&1; then
+    exec "$candidate" "$@"
+  fi
+done
+echo "scripts/py: no working Python found (install Python 3 and put it on PATH)" >&2
+exit 127

@@ -1,0 +1,76 @@
+/* Design tokens (docs/vaultchart/spec.md, 7.2 to 7.4 and 7.7). Every colour, font, size and time in the app comes from here.
+   Each colour has one job: none that says how things stand is used for a series, and no series wears one of those.
+   `scripts/py -m scripts.charts.palette` checks that they can be told apart and read; its report is docs/vaultchart/palette.md. */
+@theme {
+  --breakpoint-md: 720px;        /* under it the app is laid out for a phone */
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Newsreader Variable", "Newsreader stand-in", Georgia, serif;      /* page titles and the sentence that states a finding */
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+
+  --color-bg: #101214;           /* the page */
+  --color-panel: #16191d;        /* a card or a panel */
+  --color-raised: #1d2127;       /* what floats, and what the pointer is on */
+  --color-line: #2a2f36;         /* hairlines */
+  --color-ink: #edebe5;          /* figures, and the owner's line in a chart */
+  --color-text: #b9b7b0;         /* words */
+  --color-dim: #8e9096;          /* labels, and the line of the benchmark */
+  --color-acc: #92aed0;          /* what can be clicked, and the focus ring */
+  --color-up: #56c0a8;           /* good for the owner */
+  --color-down: #e58765;         /* bad for the owner */
+  --color-fired: #efa7ff;        /* a rule says sell */
+  --color-due: #ddb85e;          /* a date or a reading is due */
+  --color-c1: #3e95ee;           /* the series of a chart by category, in this order */
+  --color-c2: #c07639;
+  --color-c3: #118e6b;
+  --color-c4: #ae5e8d;
+  --color-c5: #7e6fbe;
+  --color-c6: #c2c191;
+  --color-c7: #95cfd9;
+  --color-c8: #bc554b;
+
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-window: 14px;
+  --shadow-float: 0 12px 32px -8px var(--shade);
+
+  --text-display: 72px;     --text-display--line-height: 76px;     --text-display--font-weight: 300;
+  --text-figure: 32px;      --text-figure--line-height: 38px;      --text-figure--font-weight: 400;
+  --text-title: 28px;       --text-title--line-height: 36px;       --text-title--font-weight: 400;
+  --text-h2: 20px;          --text-h2--line-height: 28px;          --text-h2--font-weight: 500;
+  --text-body: 15px;        --text-body--line-height: 24px;
+  --text-table: 14px;       --text-table--line-height: 20px;
+  --text-note: 13px;        --text-note--line-height: 20px;                                             /* what a figure covers, today's move, a popover */
+  --text-label: 12px;       --text-label--line-height: 16px;       --text-label--font-weight: 500;      --text-label--letter-spacing: .04em;
+
+  --time-press: 100ms;      --ease-move: cubic-bezier(.2, 0, 0, 1);         /* pointed at, pressed */
+  --time-move: 200ms;                                                       /* an underline, a popover, a panel, a page */
+  --time-draw: 280ms;       --ease-draw: cubic-bezier(.16, 1, .3, 1);       /* a chart, a new order */
+  --time-exit: 140ms;       --ease-exit: cubic-bezier(.4, 0, 1, 1);         /* what leaves */
+}
+
+:root { --shade: #000a; }      /* the colour of the shadow, by itself: Tailwind writes the shadow out, so the light look can change only this */
+
+/* The light look: the same tokens on warm paper. Switched by data-theme on <html> (setTheme in ds/theme.ts). */
+[data-theme="light"] {
+  --color-bg: #f7f5f0;
+  --color-panel: #fffdf9;
+  --color-raised: #efece4;
+  --color-line: #e0dcd2;
+  --color-ink: #1e1f22;
+  --color-text: #4a4b50;
+  --color-dim: #66676d;
+  --color-acc: #205db8;
+  --color-up: #137465;
+  --color-down: #b43f0c;
+  --color-fired: #7f2284;
+  --color-due: #7f6639;
+  --color-c1: #587cd7;
+  --color-c2: #bd7631;
+  --color-c3: #289775;
+  --color-c4: #b34988;
+  --color-c5: #7f70a8;
+  --color-c6: #585639;
+  --color-c7: #215a65;
+  --color-c8: #7e2d17;
+  --shade: #1e1f2240;
+}

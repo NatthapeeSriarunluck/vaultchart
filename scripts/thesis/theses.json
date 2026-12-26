@@ -1,0 +1,207 @@
+{
+ "as_of": "2026-05-04",
+ "note": "Invented for the fixture: one holding for each verdict. Weights are old on purpose; the app must take them from the ledger.",
+ "legacy_deadline": "2027-01-30",
+ "exit_by": "2027-01-30",
+ "stocks": {
+  "AAPL": {
+   "held_as": "AAPL",
+   "weight": 40.0,
+   "thesis": "Invented: people who own one device buy the next one from the same maker.",
+   "circle": true,
+   "power": "Shown",
+   "lasting": true,
+   "difference": true,
+   "memo_date": "2026-04-02",
+   "breakers": [
+    {
+     "type": "hard",
+     "measure": "Yearly services revenue growth, %",
+     "op": "<",
+     "value": 4,
+     "periods": 2,
+     "readings": [
+      {
+       "period": "2025 Q4",
+       "value": 13.5,
+       "source": "Invented filing"
+      },
+      {
+       "period": "2026 Q1",
+       "value": 12.1,
+       "source": "Invented filing",
+       "recorded": "2026-05-02"
+      }
+     ],
+     "next_check": "2026-07-30",
+     "note": ""
+    },
+    {
+     "type": "soft",
+     "measure": "Installed base falls",
+     "op": "event",
+     "value": true,
+     "periods": 1,
+     "readings": [
+      {
+       "period": "2026 Q1",
+       "value": false,
+       "source": "Invented filing",
+       "recorded": "2026-05-02"
+      }
+     ],
+     "next_check": "2026-07-30",
+     "note": ""
+    }
+   ]
+  },
+  "KO": {
+   "held_as": "KO",
+   "weight": 9.0,
+   "thesis": "Invented: shelf space and habit keep prices ahead of costs.",
+   "circle": true,
+   "power": "Unproven",
+   "lasting": true,
+   "difference": false,
+   "memo_date": "2026-02-11",
+   "breakers": [
+    {
+     "type": "hard",
+     "measure": "Organic revenue growth, %",
+     "op": "<",
+     "value": 1,
+     "periods": 2,
+     "readings": [
+      {
+       "period": "2025 Q4",
+       "value": 5.0,
+       "source": "Invented filing"
+      },
+      {
+       "period": "2026 Q1",
+       "value": 4.4,
+       "source": "Invented filing"
+      }
+     ],
+     "next_check": "2026-07-21",
+     "note": ""
+    },
+    {
+     "type": "soft",
+     "measure": "Case volume growth, %",
+     "op": "<",
+     "value": -2,
+     "periods": 2,
+     "readings": [],
+     "next_check": "2026-04-30",
+     "note": ""
+    }
+   ]
+  },
+  "NVDA": {
+   "held_as": "NVDA",
+   "weight": 8.0,
+   "thesis": "Invented: the software tools make switching slow and costly.",
+   "circle": true,
+   "power": "Shown",
+   "lasting": false,
+   "difference": false,
+   "memo_date": "2026-03-19",
+   "breakers": [
+    {
+     "type": "hard",
+     "measure": "Data centre revenue growth, %",
+     "op": "<",
+     "value": 0,
+     "periods": 2,
+     "readings": [
+      {
+       "period": "2025 Q4",
+       "value": 66.0,
+       "source": "Invented filing"
+      },
+      {
+       "period": "2026 Q1",
+       "value": 58.0,
+       "source": "Invented filing"
+      }
+     ],
+     "next_check": "2026-05-27",
+     "note": ""
+    },
+    {
+     "type": "soft",
+     "measure": "Gross margin, %",
+     "op": "<",
+     "value": 70,
+     "periods": 2,
+     "readings": [
+      {
+       "period": "2025 Q4",
+       "value": 69.2,
+       "source": "Invented filing"
+      },
+      {
+       "period": "2026 Q1",
+       "value": 68.4,
+       "source": "Invented filing",
+       "recorded": "2026-05-03"
+      }
+     ],
+     "next_check": "2026-05-27",
+     "note": ""
+    }
+   ]
+  },
+  "TSLA": {
+   "held_as": "TSLA",
+   "weight": 5.0,
+   "thesis": "Invented: lower cost per car lets it price below rivals and still earn.",
+   "circle": true,
+   "power": "Unproven",
+   "lasting": false,
+   "difference": false,
+   "memo_date": "2026-03-16",
+   "breakers": [
+    {
+     "type": "hard",
+     "measure": "Automotive gross margin, %",
+     "op": "<",
+     "value": 15,
+     "periods": 2,
+     "readings": [
+      {
+       "period": "2025 Q4",
+       "value": 14.1,
+       "source": "Invented filing"
+      },
+      {
+       "period": "2026 Q1",
+       "value": 13.2,
+       "source": "Invented filing",
+       "recorded": "2026-04-28"
+      }
+     ],
+     "next_check": "2026-07",
+     "note": ""
+    }
+   ]
+  },
+  "DEMOEQ": {
+   "held_as": "DEMOEQ.BKFUND",
+   "weight": 11.0,
+   "thesis": "",
+   "circle": true,
+   "power": "None",
+   "lasting": false,
+   "difference": false,
+   "memo_date": null,
+   "breakers": []
+  }
+ },
+ "index_default": {
+  "held_as": "VT",
+  "weight": 18.0,
+  "target": "Invented: the index fund new money goes to by default."
+ }
+}

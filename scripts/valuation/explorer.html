@@ -1,0 +1,341 @@
+<title>Fair Value Workbench</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column. Summary table of all holdings on top, then a workbench for the selected stock, then reference notes. */
+:root {
+  --bg: #f4f6f8; --surface: #ffffff; --ink: #17212b; --muted: #5a6875; --line: #dbe1e7; --accent: #1f4e79;
+  --bar: #c3ccd6; --bear: #b0532b; --base: #2f6690; --bull: #23795c;
+  --good: #1c7450; --good-bg: #e3f3ec; --bad: #b03a2a; --bad-bg: #fae9e5; --near: #7a6212; --near-bg: #f6efd6;
+  --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #10151b; --surface: #171e26; --ink: #e6ebf0; --muted: #96a3b0; --line: #2a3541; --accent: #82b4e2;
+  --bar: #3a4756; --bear: #e08d63; --base: #82b4e2; --bull: #62c7a0;
+  --good: #62c7a0; --good-bg: #16322a; --bad: #ef8a76; --bad-bg: #3a1f1b; --near: #d8ba5c; --near-bg: #33290f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #10151b; --surface: #171e26; --ink: #e6ebf0; --muted: #96a3b0; --line: #2a3541; --accent: #82b4e2;
+  --bar: #3a4756; --bear: #e08d63; --base: #82b4e2; --bull: #62c7a0;
+  --good: #62c7a0; --good-bg: #16322a; --bad: #ef8a76; --bad-bg: #3a1f1b; --near: #d8ba5c; --near-bg: #33290f; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font: 15px/1.55 var(--sans) }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 36px }
+section, header { display: flex; flex-direction: column; gap: 12px; min-width: 0 }
+h1 { font-size: 30px; line-height: 1.15; font-weight: 600; margin: 0; letter-spacing: -0.01em }
+h2 { font-size: 20px; font-weight: 600; margin: 0; text-wrap: balance }
+h3 { font-size: 12px; font-weight: 600; margin: 0; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted) }
+p, ul, ol { margin: 0; max-width: 68ch }
+ul, ol { padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px }
+.muted { color: var(--muted) } .small { font-size: 13px }
+.num, td.n, th.n, input { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px }
+table { border-collapse: collapse; width: 100%; font-size: 14px }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle }
+tr:last-child > td { border-bottom: 0 }
+thead th { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap }
+td.n, th.n { text-align: right; white-space: nowrap }
+#sum tbody tr { cursor: pointer } #sum tbody tr:hover { background: var(--bg) }
+#sum tr.on { box-shadow: inset 3px 0 0 var(--accent); background: var(--bg) }
+button { font: inherit; color: inherit; cursor: pointer }
+.tk { background: none; border: 0; padding: 0; font-weight: 600; font-family: var(--mono); color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 13px; font-weight: 500; white-space: nowrap }
+.good { color: var(--good); background: var(--good-bg) } .bad { color: var(--bad); background: var(--bad-bg) } .near { color: var(--near); background: var(--near-bg) }
+.rng { position: relative; height: 14px; min-width: 150px }
+.rng i { position: absolute; top: 50% }
+.rng .band { height: 6px; margin-top: -3px; background: var(--bar); border-radius: 3px }
+.rng .fair { width: 2px; height: 14px; margin: -7px 0 0 -1px; background: var(--ink) }
+.rng .px { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface) }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted) }
+.legend span { display: inline-flex; align-items: center; gap: 6px }
+.legend .rng { min-width: 22px; width: 22px }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px }
+.stage { font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 10px }
+.two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px }
+@media (max-width: 760px) { .two { grid-template-columns: minmax(0, 1fr) } }
+.method { display: flex; flex-direction: column; gap: 10px }
+.formula { font-family: var(--mono); font-size: 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px }
+dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px } dt { color: var(--muted); font-size: 13px; white-space: nowrap } dd { margin: 0 }
+.kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; align-self: start }
+.kpis div { background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px }
+.kpis .wide { grid-column: 1 / -1 }
+.kpis b { font: 500 20px/1.2 var(--mono) } .kpis .wide b { font-size: 28px }
+.kpis span { font-size: 12px; color: var(--muted) }
+.knobs { display: flex; flex-wrap: wrap; gap: 12px 24px }
+.knobs label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted) }
+input[type=number] { width: 5.4em; padding: 4px 6px; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; text-align: right }
+.knobs input { width: 7em }
+#ed td { padding-block: 5px } #ed td.n span.calc { display: inline-block; min-width: 5.5em; color: var(--muted) }
+#ed th.sc { text-align: right } #ed .story td { font-size: 13px; color: var(--muted); vertical-align: top; text-align: right; min-width: 170px; white-space: normal }
+#ed tr.grp td { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); background: var(--bg) }
+#ed tr.res td { font-weight: 600 }
+.c0 { color: var(--bear) } .c1 { color: var(--base) } .c2 { color: var(--bull) }
+#chart { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 4px 4px }
+#chart svg { display: block; width: 100% }
+svg .g { stroke: var(--line); stroke-width: 1 } svg .ax { fill: var(--muted); font: 11px var(--mono) }
+svg .bh { fill: var(--bar) } svg .bn { fill: var(--muted) }
+svg .l0 { stroke: var(--bear) } svg .l1 { stroke: var(--base) } svg .l2 { stroke: var(--bull) }
+svg .ln { fill: none; stroke-width: 2 } svg .dash { stroke-dasharray: 5 4 }
+svg .t0 { fill: var(--bear) } svg .t1 { fill: var(--base) } svg .t2 { fill: var(--bull) } svg .tl { font: 500 11px var(--mono) }
+svg .d0 { fill: var(--bear) } svg .d1 { fill: var(--base) } svg .d2 { fill: var(--bull) }
+#sens td.mid { outline: 2px solid var(--ink); outline-offset: -2px }
+#sens td.up { color: var(--good) } #sens td.dn { color: var(--bad) }
+.warn { color: var(--bad); font-size: 13px }
+.reset { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; font-size: 13px }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 28px }
+footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Fair Value Workbench</h1>
+    <p>What each stock you hold is worth under stated assumptions, and how that answer moves when you change them. Pick a stock, read the method, then edit any growth rate, margin, multiple or probability. Every number recalculates as you type.</p>
+    <p class="muted small" id="asof"></p>
+  </header>
+
+  <section>
+    <h2>How every model here works</h2>
+    <ol>
+      <li><b>Forecast the driver.</b> Start from today's revenue (or profit, or cash flow) and grow it year by year for five years.</li>
+      <li><b>Turn it into earnings.</b> Multiply year-five revenue by the margin the business should earn by then.</li>
+      <li><b>Put a price on those earnings.</b> Multiply by an exit multiple, add cash or subtract debt, and divide by the share count in year five.</li>
+      <li><b>Bring it back to today.</b> Discount that future price by the yearly return you require for the risk.</li>
+      <li><b>Weigh three futures.</b> Do this for a bear, base and bull case. Fair value is the average, weighted by how likely each is.</li>
+    </ol>
+    <p class="muted">The seven methods below differ only in step one and two: which number is the right starting point for a business at that stage.</p>
+  </section>
+
+  <section>
+    <h2>Your holdings</h2>
+    <div class="legend">
+      <span><span class="rng"><i class="band" style="left:0;width:100%"></i></span>bear to bull value</span>
+      <span><span class="rng"><i class="fair" style="left:50%"></i></span>fair value</span>
+      <span><span class="rng"><i class="px" style="left:50%"></i></span>price</span>
+    </div>
+    <div class="scroll"><table id="sum">
+      <thead><tr><th>Stock</th><th>Stage</th><th class="n">Price</th><th class="n">Fair value</th><th>Price vs fair</th><th>Bear to bull</th><th class="n" id="hh"></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="muted small">Sorted from furthest below fair value to furthest above. USD per US share; the Thai DRs track the same price.</p>
+  </section>
+
+  <section id="detail"></section>
+
+  <section>
+    <h2>The seven methods and when each fits</h2>
+    <div class="scroll"><table id="methods">
+      <thead><tr><th>Stage</th><th>Method</th><th>Used for</th><th>Where it misleads</th></tr></thead><tbody></tbody>
+    </table></div>
+  </section>
+
+  <div class="cols">
+    <section>
+      <h2>Assumptions behind every model</h2>
+      <ul>
+        <li><b>Five-year horizon.</b> Nothing after year five is forecast directly. All of it is inside the exit multiple.</li>
+        <li><b>The exit multiple is the biggest input.</b> It stands in for every year after year five. A fifth lower cuts value by almost a fifth.</li>
+        <li><b>Discount rate is the return you require.</b> 9% for the steadiest business, 12% for the riskiest. Fair value is the price at which the weighted case earns exactly that.</li>
+        <li><b>Stock pay is a cost.</b> Margins are after shares paid to staff. Many company "adjusted" figures leave it out.</li>
+        <li><b>Probabilities are judgment.</b> 25/50/25 by default, with a heavier bear case where one specific risk could break the thesis.</li>
+        <li><b>Share count changes at a steady rate.</b> Negative for buybacks, positive for dilution.</li>
+        <li><b>Left out.</b> Dividends, tax on your gains, the baht–dollar rate, and DR fees or premiums.</li>
+        <li><b>Starting figures.</b> The latest 12 months or company guidance, from Yahoo Finance statement data and coverage of Q3 2026 results. Not checked line by line against filings.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>How to judge the forecasts</h2>
+      <ul>
+        <li><b>Compare with the past.</b> The chart shows four reported years next to the forecast. A forecast that needs growth to speed up deserves suspicion.</li>
+        <li><b>Growth fades in every path.</b> Few large companies hold 20% growth for five years, so each year is lower than the last.</li>
+        <li><b>Guidance anchors year one only.</b> Years two to five are assumptions, not information.</li>
+        <li><b>Check the size.</b> Look at the year-five figure and ask whether that market can exist. The Amazon base case has AWS at about $566B of revenue.</li>
+        <li><b>No analyst estimates.</b> Consensus forecasts were not available, so these paths are not cross-checked against the market's view.</li>
+        <li><b>Read the price backwards.</b> "Base case needs" shows the exit multiple today's price requires. If it looks unreachable, the price is asking for the bull case.</li>
+        <li><b>Three cases are not the full range.</b> Real outcomes can land outside bear and bull.</li>
+      </ul>
+    </section>
+  </div>
+
+  <footer>Estimates built from the assumptions shown. They are not predictions and not advice to buy or sell. Change the inputs to match your own view.</footer>
+</div>
+
+<script>
+const D = /*DATA*/null;
+const ORIG = JSON.stringify(D.stocks), S = JSON.parse(ORIG), H = D.horizon, Y0 = D.base_year;
+let sel = null;
+const $ = (q, el = document) => el.querySelector(q);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ok = v => v != null && isFinite(v);
+const usd = v => ok(v) ? (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 }) : 'n/a';
+const bn = v => { if (!ok(v)) return 'n/a'; const a = Math.abs(v); return (v < 0 ? '−$' : '$') + a.toLocaleString('en-US', { maximumFractionDigits: a >= 100 ? 0 : a >= 10 ? 1 : 2 }) + 'B'; };
+const pct = (v, d = 0) => ok(v) ? (v * 100).toFixed(d) + '%' : 'n/a';
+const get = (o, p) => p.split('.').reduce((a, k) => a[k], o);
+const set = (o, p, v) => { const ks = p.split('.'), l = ks.pop(); ks.reduce((a, k) => a[k], o)[l] = v; };
+const cyc = st => st.method === 'midcycle';
+
+// Same arithmetic as scripts/valuation/__init__.py
+function calc(st, r = st.r, k = 1) {
+  const rows = st.scenarios.map(sc => {
+    if (cyc(st)) {
+      const e5 = sc.revenue * sc.margin;
+      return { e5, r5: sc.revenue, v5: null, pv: (e5 * sc.multiple * k / Math.pow(1 + r, st.years_to_midcycle) + (st.net_cash_now + sc.peak_cash) / Math.pow(1 + r, st.cash_years)) / st.shares };
+    }
+    const segs = sc.segments.map(s => { const rev = [s.base]; s.growth.slice(0, H).forEach(g => rev.push(rev[rev.length - 1] * (1 + g))); return rev; });
+    const tot = segs[0].map((_, i) => segs.reduce((a, s) => a + s[i], 0));
+    const e5 = segs.reduce((a, s, j) => a + s[H] * sc.segments[j].margin, 0) * (1 - (sc.tax || 0));
+    const sh5 = st.shares * Math.pow(1 + st.share_growth, H), eq5 = e5 * sc.multiple * k + sc.net_cash, v5 = eq5 / sh5;
+    return { segs, tot, e5, r5: tot[H], eq5, sh5, v5, pv: v5 / Math.pow(1 + r, H) };
+  });
+  const w = f => rows.reduce((a, x, i) => a + st.scenarios[i].prob * f(x), 0), out = { rows, fair: w(x => x.pv) };
+  if (!cyc(st)) {
+    const ev5 = w(x => x.v5);
+    out.hurdle = ev5 / Math.pow(1 + D.hurdle, H);
+    out.ret = ev5 > 0 ? Math.pow(ev5 / st.price, 1 / H) - 1 : null;
+    out.need = (st.price * Math.pow(1 + r, H) * rows[1].sh5 - st.scenarios[1].net_cash) / rows[1].e5;
+  }
+  return out;
+}
+// Same as growth_check in __init__.py. A check on the forecast; it never feeds fair value.
+function gcheck(st, c) {
+  const i = st.history.years.indexOf(Y0 - 3), old = st.history.values[i];
+  if (cyc(st) || st.history.label !== 'Revenue' || i < 0 || old <= 0) return null;
+  const span = (st.now_label || '').includes('12 months to Sep') ? 2.75 : 3, past = Math.pow(st.scenarios[1].segments.reduce((a, s) => a + s.base, 0) / old, 1 / span) - 1;
+  const ours = c.rows.reduce((a, x, j) => a + st.scenarios[j].prob * (Math.pow(x.tot[H] / x.tot[0], 1 / H) - 1), 0);
+  const rate = 0.5 * Math.min(Math.max(past, -0.1), 0.6) + 0.025, reason = (st.growth_reason || '').trim();
+  return { past, ours, rate, reason, above: ours > rate, needs: ours > rate && !reason };
+}
+const verdict = gap => gap < -0.1 ? ['good', pct(-gap) + ' below'] : gap > 0.1 ? ['bad', pct(gap) + ' above'] : ['near', gap < 0 ? pct(-gap) + ' below' : pct(gap) + ' above'];
+
+function renderSummary() {
+  const rows = Object.entries(S).map(([t, st]) => ({ t, st, c: calc(st) })).sort((a, b) => a.st.price / a.c.fair - b.st.price / b.c.fair);
+  $('#sum tbody').innerHTML = rows.map(({ t, st, c }) => {
+    const [cls, txt] = verdict(st.price / c.fair - 1), [b, , u] = c.rows.map(x => x.pv);
+    const max = Math.max(u, st.price, c.fair) * 1.05, x = v => Math.min(100, Math.max(0, v) / max * 100);
+    return `<tr data-t="${t}" class="${t === sel ? 'on' : ''}"><td><button class="tk" data-t="${t}">${t}</button><div class="small muted">${esc(st.name)}</div>${(gcheck(st, c) || {}).needs ? '<span class="pill bad">growth reason needed</span>' : ''}</td>
+      <td class="small">${esc(D.methods[st.method].stage)}</td><td class="n">$${st.price.toFixed(2)}</td><td class="n"><b>${usd(c.fair)}</b></td>
+      <td><span class="pill ${cls}">${txt}</span></td>
+      <td><div class="rng"><i class="band" style="left:${x(b)}%;width:${x(u) - x(b)}%"></i><i class="fair" style="left:${x(c.fair)}%"></i><i class="px" style="left:${x(st.price)}%"></i></div><div class="small muted num">${usd(b)} – ${usd(u)}</div></td>
+      <td class="n">${cyc(st) ? '<span class="muted">n/a</span>' : usd(c.hurdle)}</td></tr>`;
+  }).join('');
+}
+
+function buildDetail() {
+  const st = S[sel], m = D.methods[st.method], yr = Y0 + H;
+  const inp = (path, scale, step) => `<input type="number" id="in-${sel}-${path.replace(/\./g, '-')}" data-path="${path}" data-scale="${scale}" step="${step}" value="${+(get(st, path) * scale).toFixed(4)}" aria-label="${path}">`;
+  const rows = [{ grp: 'Inputs you can change' }, { l: 'Probability, %', p: i => `scenarios.${i}.prob`, s: 100, step: 5 }];
+  if (cyc(st)) rows.push(
+    { l: 'Mid-cycle revenue, $B', p: i => `scenarios.${i}.revenue`, s: 1, step: 5 },
+    { l: 'Mid-cycle net margin, %', p: i => `scenarios.${i}.margin`, s: 100, step: 1 },
+    { l: 'Multiple of mid-cycle earnings', p: i => `scenarios.${i}.multiple`, s: 1, step: 1 },
+    { l: 'Cash built during the boom, $B', p: i => `scenarios.${i}.peak_cash`, s: 1, step: 10 },
+    { grp: 'What the model works out' }, { l: 'Mid-cycle earnings', o: 'e5' }, { l: 'Value per share today', o: 'pv', res: 1 });
+  else {
+    st.scenarios[0].segments.forEach((sg, j) => {
+      for (let y = 0; y < H; y++) rows.push({ l: `${sg.name} growth in ${Y0 + y + 1}, %`, p: i => `scenarios.${i}.segments.${j}.growth.${y}`, s: 100, step: 1, o: `seg.${j}.${y}` });
+      if (st.scenarios.some(s => s.segments[j].margin !== 1)) rows.push({ l: `${sg.name} margin in ${yr}, %`, p: i => `scenarios.${i}.segments.${j}.margin`, s: 100, step: 1 });
+    });
+    if (st.scenarios.some(s => s.tax)) rows.push({ l: 'Tax rate, %', p: i => `scenarios.${i}.tax`, s: 100, step: 1 });
+    rows.push({ l: 'Exit multiple (× earnings)', p: i => `scenarios.${i}.multiple`, s: 1, step: 1 },
+      { l: 'Net cash, $B (negative is debt)', p: i => `scenarios.${i}.net_cash`, s: 1, step: 1 },
+      { grp: 'What the model works out' }, { l: `Earnings in ${yr}`, o: 'e5' }, { l: `Company value in ${yr}`, o: 'eq5' },
+      { l: `Value per share in ${yr}`, o: 'v5' }, { l: 'Value per share today', o: 'pv', res: 1 });
+  }
+  const body = rows.map(r => r.grp ? `<tr class="grp"><td colspan="4">${r.grp}</td></tr>` :
+    `<tr class="${r.res ? 'res' : ''}"><td>${esc(r.l)}</td>${[0, 1, 2].map(i => `<td class="n">${r.p ? inp(r.p(i), r.s, r.step) : ''}${r.o ? ` <span class="calc" data-o="${i}.${r.o}"></span>` : ''}</td>`).join('')}</tr>`).join('');
+  $('#detail').innerHTML = `
+    <div class="head"><h2>${sel} · ${esc(st.name)}</h2><span class="stage">${esc(m.stage)}</span></div>
+    <div class="two">
+      <div class="method"><h3>The method: ${esc(m.name)}</h3><p>${esc(m.idea)}</p><div class="formula">${esc(m.formula)}</div>
+        <dl><dt>Fits when</dt><dd>${esc(m.fits)}</dd><dt>Misleads when</dt><dd>${esc(m.misleads)}</dd></dl></div>
+      <div class="kpis">
+        <div class="wide"><span>Fair value per share</span><b id="k-fair"></b><span id="k-gap"></span></div>
+        <div><span>Price that returns ${pct(D.hurdle)} a year</span><b id="k-hurdle"></b></div>
+        <div><span>Return a year at today's price</span><b id="k-ret"></b></div>
+        <div class="wide"><span>Base case needs an exit multiple of</span><b id="k-need" style="font-size:20px"></b><span id="k-needn"></span></div>
+      </div>
+    </div>
+    <h3>Assumptions specific to ${sel}</h3><ul>${st.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+    <h3>Past and forecast: ${esc(st.history.label)}, $B</h3>
+    <div id="chart"></div><p class="small muted" id="gcmp"></p><p class="small" id="gchk"></p>
+    <h3>Stock-level inputs</h3>
+    <div class="knobs">
+      <label>Share price, $${inp('price', 1, 1)}</label>
+      <label>Discount rate, % a year${inp('r', 100, 0.5)}</label>
+      ${cyc(st) ? `<label>Years until the cycle normalizes${inp('years_to_midcycle', 1, 0.5)}</label>` : `<label>Share count change, % a year${inp('share_growth', 100, 0.5)}</label>`}
+    </div>
+    <h3>Three scenarios</h3>
+    <div class="scroll"><table id="ed"><thead><tr><th></th>${st.scenarios.map((s, i) => `<th class="sc c${i}">${esc(s.name)}</th>`).join('')}</tr></thead>
+      <tbody><tr class="story"><td class="small muted">The story</td>${st.scenarios.map(s => `<td>${esc(s.story)}</td>`).join('')}</tr>${body}</tbody></table></div>
+    <p class="warn" id="pw" hidden></p>
+    <button class="reset" id="reset">Reset ${sel} to the saved assumptions</button>
+    <h3>Fair value if the discount rate or exit multiple is different</h3>
+    <div class="scroll"><table id="sens"></table></div>
+    <p class="small muted">Rows are the discount rate, columns change every scenario's multiple. Green cells are above today's price, red below. The outlined cell is the current setting.</p>`;
+  refresh();
+}
+
+function refresh() {
+  const st = S[sel], c = calc(st), [cls, txt] = verdict(st.price / c.fair - 1);
+  document.querySelectorAll('#ed [data-o]').forEach(el => {
+    const [i, k, j, y] = el.dataset.o.split('.'), r = c.rows[i];
+    el.textContent = k === 'seg' ? bn(r.segs[j][+y + 1]) : k === 'pv' || k === 'v5' ? usd(r[k]) : bn(r[k]);
+  });
+  $('#k-fair').textContent = usd(c.fair);
+  $('#k-gap').innerHTML = `Price $${st.price.toFixed(2)} is <span class="pill ${cls}">${txt}</span> fair value`;
+  $('#k-hurdle').textContent = cyc(st) ? 'n/a' : usd(c.hurdle);
+  $('#k-ret').textContent = cyc(st) ? 'n/a' : pct(c.ret, 1);
+  $('#k-need').textContent = cyc(st) ? 'n/a' : ok(c.need) ? c.need.toFixed(0) + '×' : 'n/a';
+  $('#k-needn').textContent = cyc(st) ? 'This model has no five-year price, so the return figures are left out.' : `for today's price to be fair. The base case assumes ${st.scenarios[1].multiple}×.`;
+  const ps = st.scenarios.reduce((a, s) => a + s.prob, 0), pw = $('#pw');
+  pw.hidden = Math.abs(ps - 1) < 0.005; pw.textContent = `Probabilities add up to ${pct(ps)}. They should add up to 100%.`;
+  const ks = [0.8, 0.9, 1, 1.1, 1.2], drs = [-0.02, -0.01, 0, 0.01, 0.02];
+  $('#sens').innerHTML = `<thead><tr><th>Discount rate</th>${ks.map(k => `<th class="n">multiple ${k === 1 ? 'as set' : (k > 1 ? '+' : '−') + Math.abs(Math.round((k - 1) * 100)) + '%'}</th>`).join('')}</tr></thead><tbody>` +
+    drs.map(d => `<tr><td class="num">${pct(st.r + d, 1)}</td>${ks.map(k => { const f = calc(st, st.r + d, k).fair; return `<td class="n ${f >= st.price ? 'up' : 'dn'}${d === 0 && k === 1 ? ' mid' : ''}">${usd(f)}</td>`; }).join('')}</tr>`).join('') + '</tbody>';
+  const g = gcheck(st, c);
+  $('#gchk').textContent = !g ? '' : `Growth check: ${pct(g.past, 1)} a year over the last 3 years, our forecast ${pct(g.ours, 1)}, history moved halfway to 5% is ${pct(g.rate, 1)}. ` +
+    (!g.above ? 'Ours is not higher.' : g.needs ? 'Ours is higher: write growth_reason in assumptions.json.' : `Our reason: ${g.reason}`);
+  drawChart(st, c); renderSummary();
+}
+
+function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x))), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function drawChart(st, c) {
+  const el = $('#chart'), W = Math.max(300, el.clientWidth - 8), HH = 250, L = 50, R = 96, T = 12, B = 24, h = st.history;
+  const bars = h.years.map((y, i) => ({ y, v: h.values[i] }));
+  if (!cyc(st)) bars.push({ y: Y0, v: c.rows[1].tot[0], now: 1 });
+  const n = cyc(st) ? bars.length : bars.length + H, ends = st.scenarios.map((s, i) => cyc(st) ? s.revenue : c.rows[i].tot[H]);
+  const all = bars.map(b => b.v).concat(ends), lo = Math.min(0, ...all), hi = Math.max(...all) * 1.06 || 1, step = niceStep((hi - lo) / 4);
+  const X = i => L + (W - L - R) * (i + 0.5) / n, Y = v => T + (HH - T - B) * (1 - (v - lo) / (hi - lo)), bw = Math.min(36, (W - L - R) / n * 0.55);
+  let s = '';
+  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) s += `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}"/><text class="ax" x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${(+t.toPrecision(6)).toLocaleString('en-US')}</text>`;
+  bars.forEach((b, i) => { const a = Y(Math.max(0, b.v)), z = Y(Math.min(0, b.v)); s += `<rect class="${b.now ? 'bn' : 'bh'}" x="${X(i) - bw / 2}" y="${a}" width="${bw}" height="${Math.max(1, z - a)}"/>`; });
+  for (let i = 0; i < n; i++) { const y = i < bars.length ? bars[i].y : Y0 + i - bars.length + 1; s += `<text class="ax" x="${X(i)}" y="${HH - 6}" text-anchor="middle">${W < 560 ? "'" + String(y).slice(2) : y}</text>`; }
+  const i0 = bars.length - 1, labs = [];
+  st.scenarios.forEach((sc, i) => {
+    if (cyc(st)) s += `<line class="ln dash l${i}" x1="${L}" x2="${W - R}" y1="${Y(sc.revenue)}" y2="${Y(sc.revenue)}"/>`;
+    else s += `<polyline class="ln l${i}" points="${c.rows[i].tot.map((v, k) => `${X(i0 + k)},${Y(v)}`).join(' ')}"/><circle class="d${i}" cx="${X(n - 1)}" cy="${Y(ends[i])}" r="3.5"/>`;
+    labs.push({ i, y: Y(ends[i]), t: `${sc.name} ${bn(ends[i])}` });
+  });
+  labs.sort((a, b) => a.y - b.y).forEach((l, k, arr) => { if (k && l.y - arr[k - 1].y < 14) l.y = arr[k - 1].y + 14; });
+  labs.forEach(l => s += `<text class="tl t${l.i}" x="${W - R + 8}" y="${l.y + 4}">${esc(l.t)}</text>`);
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${HH}" height="${HH}" role="img" aria-label="${esc(h.label)}: reported years and forecast scenarios">${s}</svg>`;
+  const g = (a, b) => a > 0 ? (b / a - 1 >= 0 ? '+' : '') + pct(b / a - 1) : 'n/a';
+  if (cyc(st)) $('#gcmp').textContent = `Grey bars are reported. Dashed lines are the mid-cycle level in each scenario. The base case is ${pct(st.scenarios[1].revenue / h.values[h.values.length - 1])} of the latest year's revenue.`;
+  else {
+    const past = bars.slice(1).map((b, i) => `${b.y} ${g(bars[i].v, b.v)}`), t = c.rows[1].tot;
+    $('#gcmp').textContent = `Grey bars are reported; the dark bar is ${st.now_label}. Past growth: ${past.join(', ')}. Base case assumes: ${t.slice(1).map((v, i) => `${Y0 + i + 1} ${g(t[i], v)}`).join(', ')}.`;
+  }
+}
+
+function select(t) { sel = t; buildDetail(); }
+$('#sum').addEventListener('click', e => { const tr = e.target.closest('tr[data-t]'); if (tr) { select(tr.dataset.t); $('#detail').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); } });
+$('#methods').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { select(b.dataset.t); $('#detail').scrollIntoView({ block: 'start' }); } });
+$('#detail').addEventListener('input', e => { const el = e.target, v = parseFloat(el.value); if (!el.dataset.path || isNaN(v)) return; set(S[sel], el.dataset.path, v / +el.dataset.scale); refresh(); });
+$('#detail').addEventListener('click', e => { if (e.target.id === 'reset') { S[sel] = JSON.parse(ORIG)[sel]; buildDetail(); } });
+addEventListener('resize', () => { if (sel) drawChart(S[sel], calc(S[sel])); });
+
+$('#asof').textContent = `Prices as of ${D.as_of}. Values in US dollars. Forecast years run ${Y0 + 1} to ${Y0 + H}.`;
+$('#hh').textContent = `Price for ${pct(D.hurdle)} a year`;
+$('#methods tbody').innerHTML = Object.entries(D.methods).map(([k, m]) => `<tr><td>${esc(m.stage)}</td><td><b>${esc(m.name)}</b><div class="small muted">${esc(m.idea)}</div></td>
+  <td>${Object.keys(S).filter(t => S[t].method === k).map(t => `<button class="tk" data-t="${t}">${t}</button>`).join(' ')}</td><td class="small">${esc(m.misleads)}</td></tr>`).join('');
+select(Object.keys(S).sort((a, b) => S[a].price / calc(S[a]).fair - S[b].price / calc(S[b]).fair)[0]);
+</script>

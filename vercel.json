@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --prefix scripts/charts/web",
+  "buildCommand": "if [ \"$VERCEL_ENV\" = preview ]; then sh scripts/charts/vercel_checks.sh; else npm run build --prefix scripts/charts/web; fi",
+  "outputDirectory": "scripts/charts/dist",
+  "functions": {
+    "api/index.py": {
+      "excludeFiles": "{scripts/charts/*.sh,tests/**,docs/**,Statements/**,.claude/**,*.md,pytest.ini,.vercelignore,scripts/!(charts|valuation|thesis|__init__.py),scripts/!(charts|valuation|thesis)/**,scripts/thesis/!(__init__.py|theses.json|journal.json)}"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/((?!(?:api|auth|assets)(?:/|$)).*)", "destination": "/index.html" }
+  ]
+}

@@ -1,0 +1,85 @@
+[
+ {
+  "date": "2025-10-28",
+  "ticker": "MSFT",
+  "type": "acted",
+  "breaker": "Cloud revenue growth, %",
+  "note": "Invented: the breaker fired, so all of it was sold.",
+  "memo": {
+   "thesis": "Invented: offices that run on its programs rent its computers too.",
+   "circle": true,
+   "power": "Shown",
+   "lasting": true,
+   "difference": false,
+   "memo_date": "2025-08-04",
+   "breakers": [
+    {
+     "type": "hard",
+     "measure": "Cloud revenue growth, %",
+     "op": "<",
+     "value": 20,
+     "periods": 2,
+     "readings": [
+      {
+       "period": "2025 Q1",
+       "value": 22.4,
+       "source": "Invented filing"
+      },
+      {
+       "period": "2025 Q2",
+       "value": 19.1,
+       "source": "Invented filing",
+       "recorded": "2025-08-04"
+      },
+      {
+       "period": "2025 Q3",
+       "value": 17.8,
+       "source": "Invented filing",
+       "recorded": "2025-10-28"
+      }
+     ],
+     "next_check": "2026-01",
+     "note": ""
+    },
+    {
+     "type": "soft",
+     "measure": "Office is sold without its assistant",
+     "op": "event",
+     "readings": [
+      {
+       "period": "2025 Q3",
+       "value": false,
+       "source": "Invented filing",
+       "recorded": "2025-10-28"
+      }
+     ],
+     "next_check": "2026-01",
+     "note": ""
+    }
+   ]
+  }
+ },
+ {
+  "date": "2026-03-16",
+  "ticker": "TSLA",
+  "type": "memo_written"
+ },
+ {
+  "date": "2026-04-02",
+  "ticker": "AAPL",
+  "type": "memo_reviewed"
+ },
+ {
+  "date": "2026-04-28",
+  "ticker": "TSLA",
+  "type": "breaker_fired",
+  "breaker": "Automotive gross margin, %",
+  "note": "Second quarter in a row under the line."
+ },
+ {
+  "date": "2026-05-04",
+  "ticker": "",
+  "type": "review",
+  "note": "Quarterly review."
+ }
+]
