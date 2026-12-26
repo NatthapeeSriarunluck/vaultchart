@@ -450,6 +450,58 @@ def one_holding(live):
     return live.server
 
 
+def history_reads(live, monkeypatch, *rows, symbol="AAA.BK"):
+    """A ledger of one symbol whose figures have been made once. Gives (server, clock, reads): `reads(seconds)` moves the clock
+    on, makes the figures again and says how often the symbol's whole history has been asked for."""
+    server, clock, asked = live.server, [1_000_000.0], []
+    live.closes[symbol] = {"2026-01-05": 100.0, "2026-05-19": 24.0}
+    live.rows = list(rows)
+
+    def yahoo(path, params):
+        if path.endswith("/" + symbol) and "period1" in params:
+            asked.append(clock[0])
+        return live.yahoo(path, params)
+
+    def reads(seconds=0):
+        clock[0] += seconds
+        server.load_desk(("SPY", "QQQ"))
+        return len(asked)
+
+    monkeypatch.setattr(server.outside, "now", lambda: clock[0])
+    monkeypatch.setattr(server, "fetch", yahoo)
+    assert server.sync_sheet(True)["ok"] and reads() == 1
+    return server, clock, reads
+
+
+SOLD = ("2026-01-05,AAA.BK,Buy,10,100,0,THB,", "2026-04-01,AAA.BK,Sell,10,30,0,THB,")
+
+
+def test_the_history_of_a_sold_ticker_is_kept_for_an_hour(live, monkeypatch):
+    _, _, reads = history_reads(live, monkeypatch, *SOLD)
+    assert [reads(16 * 60), reads(45 * 60)] == [1, 2]
+
+
+def test_buying_a_sold_ticker_again_reads_its_history_at_once(live, monkeypatch):
+    server, _, reads = history_reads(live, monkeypatch, *SOLD)
+    assert reads(16 * 60) == 1
+    live.rows.append("2026-05-19,AAA.BK,Buy,5,24,0,THB,")
+    server.sync_sheet(True)
+    assert reads() == 2
+
+
+@pytest.mark.parametrize("symbol, split", [("AAA.BK", [("2026-03-02", 4)]), ("SPY", [])], ids=["held after its split", "a benchmark"])
+def test_a_history_that_is_still_needed_is_read_every_quarter_hour(live, monkeypatch, symbol, split):
+    live.splits[symbol] = split                          # 10 bought and 10 sold: with the split, 30 are still held
+    _, _, reads = history_reads(live, monkeypatch, *(row.replace("AAA.BK", symbol) for row in SOLD), symbol=symbol)
+    assert reads(16 * 60) == 2
+
+
+def test_a_failed_reading_of_a_sold_tickers_history_is_retried_after_a_minute(live, monkeypatch):
+    _, _, reads = history_reads(live, monkeypatch, *SOLD)
+    del live.closes["AAA.BK"]                            # Yahoo has nothing for it now
+    assert [reads(61 * 60), reads(30), reads(31)] == [2, 2, 3]
+
+
 def test_a_sheet_read_while_the_figures_are_being_made_is_in_the_next_answer(live, monkeypatch):
     """Refresh reads the Sheet while a poll is half way through the old one: the poll's answer must not count as new."""
     server, real = one_holding(live), None
