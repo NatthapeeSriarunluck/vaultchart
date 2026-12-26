@@ -79,7 +79,7 @@ test('what is typed right after a tap has placed a text are its words', async ({
   await open(page, CHART);
   await page.getByRole('button', { name: 'Drawing tools', exact: true }).click();
   await page.getByTitle(/^Text: click/).click();
-  await page.locator('main canvas').tap({ position: { x: 130, y: 250 } });
+  await page.locator('main canvas[role="img"]').tap({ position: { x: 130, y: 250 } });
   await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toBeFocused();
   await page.keyboard.type('Hi');
   expect((await saved<Record<string, { style: { text: string } }[]>>(page, 'drawings')).AAPL.map(d => d.style.text)).toEqual(['Hi']);
@@ -91,7 +91,7 @@ for (const width of [390, 360]) test(`the line under the chart is there to its e
   const held = new Promise<void>(done => { land = done; });
   await page.route(url => url.pathname === '/api/chart', async route => { await held; await route.continue(); });
   await page.goto(MAIN + CHART);
-  const line = page.locator('main footer'), chart = page.locator('main canvas');
+  const line = page.locator('main footer'), chart = page.locator('main canvas[role="img"]');
   await expect(line).toContainText('Loading AAPL…');
   const before = await chart.boundingBox();
   land();
@@ -117,7 +117,7 @@ test('the lists open over the whole chart, and a pinch on them does not reach th
   await open(page, CHART);
   await page.getByRole('button', { name: 'Holdings and watchlist', exact: true }).click();
   await shown(page);
-  const list = page.locator('aside'), at = (await list.boundingBox())!, chart = (await page.locator('main canvas').first().boundingBox())!;
+  const list = page.locator('aside'), at = (await list.boundingBox())!, chart = (await page.locator('main canvas[role="img"]').first().boundingBox())!;
   expect([at.x, at.width]).toEqual([0, 390]);
   expect(at.y).toBeLessThanOrEqual(chart.y);
   expect(at.y + at.height).toBeGreaterThanOrEqual(chart.y + chart.height);
@@ -133,7 +133,7 @@ test('a pinch on a trackpad zooms the chart, and never the page, also over what 
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, CHART);
   const stopped = (selector: string) => page.locator(selector).first().evaluate(el => { const e = new WheelEvent('wheel', { ctrlKey: true, deltaY: -5, bubbles: true, cancelable: true, clientX: 500, clientY: 300 }); el.dispatchEvent(e); return e.defaultPrevented; });
-  expect(await stopped('main canvas')).toBe(true);
+  expect(await stopped('main canvas[role="img"]')).toBe(true);
   await expect.poll(() => saved<number>(page, 'barW')).toBeGreaterThan(8);
   for (const over of ['main [title="Settings"]', 'main [aria-label="Drawing tools"] button', 'aside li a']) expect.soft(await stopped(over), over).toBe(true);
 });
@@ -162,7 +162,7 @@ test('a drawing that was deleted, or all of them, can be brought back without a 
   const tools = page.getByRole('button', { name: 'Drawing tools', exact: true }), undo = page.getByRole('button', { name: /^Undo the last change to the drawings/ });
   await tools.click();
   await page.getByTitle(/^Horizontal line/).click();
-  await page.locator('main canvas').tap({ position: { x: 130, y: 250 } });
+  await page.locator('main canvas[role="img"]').tap({ position: { x: 130, y: 250 } });
   await page.getByRole('group', { name: 'Horizontal line, selected' }).getByRole('button', { name: 'Delete' }).tap();
   expect(await lines(page)).toEqual([]);
   await tools.click();
@@ -203,10 +203,23 @@ test('the line of an indicator with many values stays clear of the price scale, 
     await page.getByRole('button', { name: 'Indicators', exact: true }).first().click();
     await page.getByRole('dialog', { name: 'Indicators' }).getByRole('button', { name }).click();
   }
-  const row = (name: RegExp) => page.locator('main section').getByText(name).locator('xpath=..'), line = row(/^Ichimoku/), scale = (await page.locator('main canvas').boundingBox())!;
+  const row = (name: RegExp) => page.locator('main section').getByText(name).locator('xpath=..'), line = row(/^Ichimoku/), scale = (await page.locator('main canvas[role="img"]').boundingBox())!;
   await expect(line.locator('i')).toHaveCount(5);
   for (const value of await line.locator('span:has(> i)').all()) { const at = (await value.boundingBox())!; expect.soft(at.x + at.width, await value.innerText()).toBeLessThanOrEqual(scale.x + scale.width - 74); }
   const above = (await line.boundingBox())!;
   expect(above.height, 'it has more than one row').toBeGreaterThan(24);
   expect((await row(/^Supertrend/).boundingBox())!.y).toBeGreaterThanOrEqual(above.y + above.height);
+});
+
+test('going from row to row with a finger reads no chart that was not chosen', async ({ page }) => {
+  await open(page, '/markets/chart/SPY?i=1d');
+  const charts: string[] = [];
+  page.on('request', r => { const { pathname, searchParams: q } = new URL(r.url()); if (pathname === '/api/chart' && !q.has('recent')) charts.push(q.get('symbol')!); });
+  for (const symbol of ['QQQ', 'AAPL']) {
+    await page.getByRole('button', { name: 'Holdings and watchlist', exact: true }).click();
+    await page.locator('aside li.group').filter({ hasText: symbol }).getByRole('link').tap();
+    await expect(page).toHaveTitle(new RegExp(`^${symbol} [\\d,.]+ · `));
+    await shown(page);
+  }
+  expect(charts).toEqual(['QQQ', 'AAPL']);
 });

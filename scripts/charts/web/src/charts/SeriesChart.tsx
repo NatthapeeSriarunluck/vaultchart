@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type P
 import { moment } from '../app/Controls';
 import { useHidden } from '../app/settings';
 import type { Mark, Figure, Method, Period, SeriesAnswer } from '../data/api';
-import { retry } from '../data/client';
+import { SLOW, retry } from '../data/client';
 import { moves } from '../ds/Motion';
 import { Fig } from '../figures/Fig';
 import { dated, write, type Style } from '../figures/format';
@@ -16,7 +16,7 @@ import { Crosshair, Level, Sample, Shade, TradeName, Trades, tradeWord, tradesOn
 import { useLibrary } from './library';
 import { painter, type Painter } from './painter';
 import { dayOf, nearest, reached, tradeMarks, view, xOf, yOf, type Line, type Plot, type Role } from './scale';
-import { Point, SeriesTable } from './SeriesTable';
+import { Point, SeriesTable, cut } from './SeriesTable';
 import { useSize } from './size';
 import { look, strokes } from './theme';
 
@@ -80,7 +80,7 @@ export function SeriesChart({ drawn: given, asked = NOTHING, at = 0, error = '',
     {why ? <div data-fig={drawn?.fig ?? asked.fig} data-period={drawn?.a.period ?? asked.period} data-method={drawn?.a.method ?? asked.method} aria-busy={waiting} className={cx('grid place-content-center justify-items-center gap-1 text-center text-dim', box)}><span aria-hidden="true">—</span>{why}{failed && <Btn onClick={retry} className="mt-2 max-md:min-h-11">Try again</Btn>}</div>
       : table && drawn ? <div aria-busy={waiting}><SeriesTable {...drawn} trades={tradesOf(drawn)} className={box} /></div>
       : <Drawing drawn={drawn} waiting={waiting} className={box} onPick={onPick} hint={hint} picked={picked} shade={shade} />}
-    {drawn && error && <p role="status" className="m-0 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-text"><i aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-due" />The chart could not be updated. It is from {moment(at)}. <Btn onClick={retry} className="max-md:min-h-11">Try again</Btn></p>}
+    {drawn && error && <p role="status" className="m-0 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-text"><i aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-due" />{error === SLOW ? 'The chart is not updated yet.' : 'The chart could not be updated.'} It is from {moment(at)}. <Btn onClick={retry} className="max-md:min-h-11">Try again</Btn></p>}
   </div>;
 }
 
@@ -152,7 +152,7 @@ function Drawing({ drawn, waiting, className, onPick, hint, picked, shade }: Pic
       {plot && drawn && ready && library !== 'failed' && <>{shade && <Shade view={plot.view} from={shade} />}{drawn.level?.v.value != null && <Level view={plot.view} value={drawn.level.v.value} />}{marks.length > 0 && <Trades plot={plot} marks={marks} />}</>}
       {plot && drawn && at >= 0 && ready && <Crosshair marks={marks} plot={plot} i={at} write={v => write(v, drawn.as, drawn.a.base)} />}
     </div>
-    <p id={about} className="sr-only">{drawn?.summary(drawn.a)} The arrow keys move from {drawn?.every ?? 'day'} to {drawn?.every ?? 'day'}.{onPick && hint && ` ${hint}`}</p>
+    <p id={about} className="sr-only">{drawn && (cut(drawn.a) ? 'The latest days are being read.' : drawn.summary(drawn.a))} The arrow keys move from {drawn?.every ?? 'day'} to {drawn?.every ?? 'day'}.{onPick && hint && ` ${hint}`}</p>
   </div>;
 }
 

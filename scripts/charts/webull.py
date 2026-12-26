@@ -102,14 +102,24 @@ def balance_rows(log):
             for day, cash in sorted(log.items()) for currency, amount in sorted(cash.items())]
 
 
+def logged():
+    """The cash log, {day: {currency: cash}}; empty when there is none."""
+    try:
+        return json.loads(CASH_LOG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def logged_rows():
+    """Balance rows for every day in the log, without asking Webull."""
+    return balance_rows(logged())
+
+
 def cash_rows(key, secret, today, wait=5):
     """Balance rows from Webull's cash: today's, read now and added to the log, plus every earlier day in the log.
 
     If Webull cannot be reached or is not set up, the rows are the logged days alone (none on a fresh install)."""
-    try:
-        log = json.loads(CASH_LOG.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        log = {}
+    log = logged()
     try:
         cash = fetch(key, secret, wait)["cash"]
     except Exception:

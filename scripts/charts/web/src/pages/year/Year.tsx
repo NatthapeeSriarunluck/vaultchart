@@ -8,10 +8,11 @@ import { TOTAL, YEAR, yearPath } from '../../app/routes';
 import { turnAmounts } from '../../app/settings';
 import { typing } from '../../app/shortcuts';
 import type { YearAnswer } from '../../data/api';
-import { retry, useAnswer } from '../../data/client';
+import { SLOW, retry, useAnswer } from '../../data/client';
 import { ScopeContext, useScope } from '../../data/scope';
 import { store } from '../../data/store';
 import { BTN, Btn, ICON } from '../../ds/Button';
+import { Old } from '../../ds/Old';
 import { Say } from '../../ds/Say';
 import { Skeleton } from '../../ds/Skeleton';
 import { cx } from '../../ds/cx';
@@ -27,7 +28,7 @@ const STAGED: ReadonlySet<Slide> = new Set<Slide>(['ended', 'index', 'sources', 
 const LISTS: Partial<Record<Slide, (props: { A: YearAnswer }) => ReactNode>> = { holdings: Made, activity: Weights, discipline: Rules, keep: Keep };
 
 export function Year({ year }: { year: string }) {
-  const { base, basis } = useScope(), { data, error, gone, at: read } = useAnswer('/api/year', { y: year, base, basis }), A = data?.year === year ? data : undefined;
+  const { base, basis } = useScope(), { data, error, gone, saved, at: read } = useAnswer('/api/year', { y: year, base, basis }), A = data?.year === year ? data : undefined;
   // The amounts keep the currency they came in until the next ones are here.
   const shown = A?.base ?? base, scope = useMemo(() => ({ base: shown, basis, p: TOTAL }), [shown, basis]);
   const [asked, choose] = useChoice('slide'), at = Number(asked) - 1, page = useRef<HTMLDivElement>(null);
@@ -43,9 +44,9 @@ export function Year({ year }: { year: string }) {
       <button onClick={close} aria-label="Close" title="Close (Esc)" className={ICON}><Icon><path d="M5 5l10 10M15 5 5 15" /></Icon></button>
     </header>
     {A && error && <div className="pt-3"><Late error={error} at={read} /></div>}
-    {A ? <ScopeContext value={scope}><Page A={A} id={SLIDES[at][0]} /></ScopeContext>
+    {A ? <ScopeContext value={scope}><Old at={saved ? read : 0} late={!!error} inside="wide" className="flex flex-1 flex-col"><Page A={A} id={SLIDES[at][0]} /></Old></ScopeContext>
       : gone ? <Told title="Nothing here" action={<Link to="/" className={cx(BTN, 'max-md:min-h-11')}>Go to Home</Link>}>{error}</Told>
-      : error ? <Told title="This year could not be read" action={<Btn onClick={retry} className="max-md:min-h-11">Retry</Btn>}>{error}</Told>
+      : error ? <Told title={error === SLOW ? 'This year is not here yet' : 'This year could not be read'} action={<Btn onClick={retry} className="max-md:min-h-11">Retry</Btn>}>{error}</Told>
       : <div aria-busy="true" className="flex flex-1 flex-col gap-6 pt-6"><p role="status" className="sr-only">Loading the year…</p><Skeleton className="h-9 w-[46ch] max-w-full" /><Skeleton className="min-h-[240px] flex-1" /></div>}
     {A && <footer className="flex items-center justify-between gap-4 pt-4">
       <Btn aria-disabled={at === 0} onClick={() => go(at - 1)} className={cx('max-md:min-w-24', at === 0 && 'cursor-default! opacity-40')}>Previous</Btn>

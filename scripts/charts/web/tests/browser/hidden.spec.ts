@@ -222,7 +222,9 @@ test('amounts hidden while a chart is on its way are hidden in the one that stil
   let answered = () => {};
   const held = new Promise<void>(done => { answered = done; });
   await page.route(url => url.pathname === '/api/series' && url.searchParams.get('kind') === 'cash', async route => { await held; await route.continue(); });
-  await open(page, '/performance?view=gain');
+  await page.goto(MAIN + '/performance?view=gain');      // not open(), which waits until nothing is asked for: this chart is also fetched ahead
+  await expect(page.locator('canvas[data-fig="F014"]')).toBeVisible();
+  await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
   await take(page, ['choose', 'Chart', 'Cash']);
   await expect(page.locator('[aria-busy="true"] canvas[data-fig="F014"]')).toBeVisible();
   await point(page);

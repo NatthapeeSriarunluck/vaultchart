@@ -4,6 +4,7 @@
 // calls the exported actions, and re-renders when `subscribe` (structure) or `subscribeFrame` (legend) fires.
 import { baseStyle, follow, followAll, readDrawings } from './drawings.js';
 import { INDICATORS } from './indicators.js';
+import { getJSON } from '../data/json';
 
 const listeners = new Set(), frameListeners = new Set();
 let version = 0, frame = 0;
@@ -11,16 +12,19 @@ const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); 
 const subscribeFrame = fn => { frameListeners.add(fn); return () => frameListeners.delete(fn); };
 const getVersion = () => version, getFrame = () => frame;
 const emit = () => { version++; listeners.forEach(fn => fn()); };
-// status: what is said under the chart; at: when the bars were last read, 0 while there are none; late: they could not be read since then.
+// status: what is said under the chart; at: when the bars were last read, 0 while there are none; late: they could not be read since then; old: they are of the last time this chart was open, and newer ones are on their way.
 // unsaved: how often it had to be said that the drawings could not be saved, 0 while there is nothing to say; view: what is in view, in words and figures.
-const blank = () => ({ status: '', at: 0, late: false, msg: '', hover: 0, panes: [], focusText: 0, focusSearch: 0, unsaved: 0, view: null });
+const blank = () => ({ status: '', at: 0, late: false, old: false, msg: '', hover: 0, panes: [], focusText: 0, focusSearch: 0, unsaved: 0, view: null });
 const ui = blank();
 
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('vc.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   /** Whether it is kept. The storage may be full or blocked. */
-  set(k, v) { try { localStorage.setItem('vc.' + k, JSON.stringify(v)); return true; } catch { return false; } },
+  set(k, v) { try { localStorage.setItem('vc.' + k, JSON.stringify(v)); return true; } catch { unkept = true; return false; } },
 };
+// The app does not load itself again while something would be lost by it (app/newer.ts).
+let unkept = false;
+globalThis.addEventListener?.('vc-leave', e => { if (unkept) e.preventDefault(); });
 
 // Canvas colours follow the page theme: they are read from the CSS tokens in index.css.
 let UP, DOWN, BG, GRID, TEXT, DIM, ACC, EDGE, TAG, TAG_TEXT, CROSS, LEVEL;
@@ -90,6 +94,7 @@ let ownCost;             // the average cost of a share as the page around the c
 const computed = new Map();
 let panes = [], parts = [], paintId = 0, loadToken = 0, landed = 0, statusBase = '';      // landed: the load that brought the bars
 let barsOf = '';         // the interval of the bars that are shown: while another one loads, state.interval is already that one
+let pinch = null;        // two fingers that zoom: what they hold, and where
 let ends = [];           // what stop() undoes: every listener, timer and observer
 let pending = {};        // what is being asked for in this run. stop() puts a new one in its place, which tells a late answer that it is late
 const on = (target, type, fn, how) => { target.addEventListener(type, fn, how); ends.push(() => target.removeEventListener(type, fn, how)); };
@@ -128,8 +133,9 @@ function part(i) {
 }
 
 // ---------- geometry ----------
-const plotW = () => cv.clientWidth - AXW;
-const narrow = () => plotW() < 560;      // the first line of the legend takes two
+let wide = 0;            // the width of the canvas, read once for each frame and each pointer event: read for every point, it cost more than the drawing
+const plotW = () => wide - AXW;
+const narrow = () => cv.clientWidth - AXW < 560;      // the first line of the legend takes two
 const barWidth = w => Math.min(60, Math.max(1.5, w));
 const X = i => plotW() - (state.right - i) * state.barW - state.barW / 2;
 const idxAt = x => state.right - (plotW() - x - state.barW / 2) / state.barW;
@@ -234,20 +240,63 @@ function recalc() {
   }
 }
 
-async function getJSON(url) {
-  const r = await fetch(url), j = await r.json();
-  if (j && j.error) throw new Error(j.error);
-  return j;
+// The charts that were left last, by their address: chosen again, one is shown from here at once, marked with the time of its prices, while all of it is read again.
+// Until that answer is in, here() is false: no price in the title, no gain, no trades, levels or drawings stand on bars that may be old, and no live price is mixed into them.
+// They are in memory only, and hold nothing of the owner: bars, and what the market says of them.
+const MOST_KEPT = 12, MOST_BARS = 80_000, KEPT_FOR = 30 * 60_000, SAME = 15_000;      // charts, bars of all of them, ms, and for how long the server itself would give the same answer again
+const left = new Map();      // { data, at }, the one left last at the end
+let shownAs = '';            // the address of the bars that are shown, once they are the latest
+let oldAt = 0;               // the time of the prices that are shown when they are those of a chart that was left
+const chartOf = (symbol, interval) => `/api/chart?symbol=${encodeURIComponent(symbol)}&interval=${interval}${extFlag()}`;
+const ageOf = ({ at }) => Math.abs(Date.now() - at);      // a clock that was set back counts too
+function keep(url, data, at) {
+  left.delete(url); left.set(url, { data, at });
+  let charts = 0, bars = 0;
+  for (const [each, one] of [...left].reverse()) if (++charts > MOST_KEPT || (bars += one.data.bars.length) > MOST_BARS && charts > 1 || ageOf(one) > KEPT_FOR) left.delete(each);
+}
+/** Keeps the chart that is about to go, with the live prices that came since it was read. */
+function keepShown() { if (shownAs && state.bars.length && ui.at) keep(shownAs, { bars: state.bars, meta: state.meta }, ui.at); shownAs = ''; }
+
+// The chart that is likely to be opened next is read before it is asked for: one at a time, and only so many a minute that were not opened after all.
+const AHEAD = 6, WAIT = 5000;      // charts, and ms after which a chart that is opened no longer waits for the reading ahead of it
+let ahead;                   // { url, at, answer }: the one that is on its way
+let guesses = [];            // { url, at }: those that were read ahead and not opened yet
+let onward = '';             // who went from one row of a list to the one beside it is likely to go on to this one
+/** Not for a page that nobody looks at, not where a finger does the choosing, and not on a line that has to be spared. How late the first byte comes says nothing against it: then it helps most. */
+function spared() {
+  const line = globalThis.navigator?.connection;
+  return document.hidden || !!window.matchMedia?.('(hover: none)').matches || !!line && (line.saveData || /2g/.test(line.effectiveType) || line.downlink < 1);
+}
+function expectSymbol(sym) {
+  const symbol = symbolOf(sym), url = chartOf(symbol, state.interval), found = left.get(url);
+  guesses = guesses.filter(guess => ageOf(guess) < 60_000);
+  if (!cv || readOnlyRun || !symbol || symbol === state.symbol || found && ageOf(found) < SAME || ahead && ageOf(ahead) < 2 * WAIT || guesses.length >= AHEAD || spared()) return;
+  const mine = ahead = { url, at: Date.now(), answer: getJSON(url) };
+  guesses.push({ url, at: mine.at });
+  mine.answer.then(data => { if (data.bars.length && !(left.get(url)?.at > mine.at)) keep(url, data, mine.at); }, () => {}).finally(() => { if (ahead === mine) ahead = undefined; });      // its time is when it was asked for, and one that was left since then is newer
+}
+function follows(from, to) {
+  for (const list of [state.watch, held()]) {
+    const a = list.indexOf(from), b = list.indexOf(to);
+    if (a >= 0 && b >= 0 && Math.abs(a - b) === 1) return list[b + (b - a)] ?? '';
+  }
+  return '';
 }
 
-async function load(reset) {
+async function load(reset, anew) {
   if (!cv) return;
   wake();
-  const token = ++loadToken;
+  const token = ++loadToken, url = chartOf(state.symbol, state.interval);
+  if (reset) keepShown();
+  if (anew) left.delete(url);
+  guesses = guesses.filter(guess => guess.url !== url);
   if (reset) { loadTrades(); if (!readOnlyRun) { loadLevels(); loadExt(); } }
-  if (reset) status(`Loading ${state.symbol}…`);
+  const found = reset && left.get(url), known = found && ageOf(found) < KEPT_FOR ? found : undefined;
+  if (known && ageOf(known) < SAME) { land(token, url, known.data, true); stamp(known.at); return liveTick(); }
+  if (known) { shown = ''; oldAt = known.at; showBars(known.data, true); }
+  if (reset) status(`Loading ${state.symbol}…`, oldAt);
   let data;
-  try { data = await getJSON(`/api/chart?symbol=${encodeURIComponent(state.symbol)}&interval=${state.interval}${extFlag()}`); }
+  try { data = await (!anew && ahead?.url === url && ageOf(ahead) < WAIT ? ahead.answer.catch(() => getJSON(url)) : getJSON(url)); }
   catch (e) {
     if (token !== loadToken) return;
     if (reset) noBars(`Could not load ${state.symbol}: ${e.message}`);
@@ -255,21 +304,42 @@ async function load(reset) {
   }
   if (token !== loadToken) return;
   if (!data.bars.length) return noBars(`No ${state.interval} price data for ${state.symbol}.`);
-  const oldN = state.bars.length;
-  landed = token;
+  land(token, url, data, reset && !known);
+  stamp();
+}
+/** The latest bars of the chart that was chosen. */
+function land(token, url, data, reset) {
+  landed = token; shownAs = url; shown = state.symbol; oldAt = 0;
+  showBars(data, reset);
+  statusBase = `prices may be delayed · ${data.meta.exchange || 'Yahoo Finance'} · ${data.meta.currency} · ${data.bars.length.toLocaleString()} bars · exchange time (${data.meta.timezone}) · data from Yahoo Finance`;
+  retitle();
+  const next = onward;
+  onward = '';
+  if (next) expectSymbol(next);
+}
+/** `reset`: with the latest bars in view. If not, they take the place of older ones of the same chart. */
+function showBars(data, reset) {
+  const place = reset ? 0 : placeIn(data.bars);
   state.bars = data.bars; state.meta = data.meta; parts = []; barsOf = state.interval;
   try { state.dtf = new Intl.DateTimeFormat('en-GB', { timeZone: data.meta.timezone, year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); }
   catch { state.dtf = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); }
-  if (reset) state.right = data.bars.length - 1 + 8; else state.right += data.bars.length - oldN;
+  if (reset) state.right = data.bars.length - 1 + 8; else shiftView(place);
   showMsg('');
   recalc(); buildLegends(); draw();
-  statusBase = `prices may be delayed · ${data.meta.exchange || 'Yahoo Finance'} · ${data.meta.currency} · ${data.bars.length.toLocaleString()} bars · exchange time (${data.meta.timezone}) · data from Yahoo Finance`;
-  stamp();
-  shown = state.symbol; retitle();
 }
+/** How many bars the view has to go on when these take the place of those that are shown: a view that was moved stays on the same days, and one that was not stays at the latest bar. */
+function placeIn(bars) {
+  clampView();
+  const old = state.bars, n = old.length, moved = state.drag || state.axis || pinch || Math.abs(state.right - (n - 1) - Math.min(8, plotW() / state.barW - 3)) > 0.01;
+  if (!moved) return bars.length - n;
+  const i = Math.max(0, Math.min(n - 1, Math.round(state.right))), at = bars.findIndex(b => b.t >= old[i].t);
+  return (at < 0 ? bars.length - 1 : at) - i;
+}
+/** Also under a hand that is moving it. */
+function shiftView(by) { state.right += by; if (state.drag) state.drag.right += by; if (pinch) pinch.at += by; }
 
 function noBars(why) {
-  state.bars = []; state.disp = []; shown = state.symbol; retitle();
+  state.bars = []; state.disp = []; shown = state.symbol; shownAs = ''; oldAt = 0; retitle();
   clearTimeout(viewTimer); viewKey = ''; ui.view = null;
   status('No prices'); showMsg(why); buildLegends(); draw();
 }
@@ -280,18 +350,15 @@ function retitle() {
   const last = state.bars.at(-1);
   if (!readOnlyRun && shown === state.symbol && !covered) document.title = `${last && !masked ? `${shown} ${fmtPrice(last.c)}` : shown.replace('.BKFUND', '').replace(/\.BK$/, '')} · Vaultchart`;
 }
-const status = (t, at = 0, late = false) => { Object.assign(ui, { status: t, at, late }); emit(); };
-const stamp = () => status(statusBase, Date.now());
+const status = (t, at = 0, late = false) => { Object.assign(ui, { status: t, at, late, old: oldAt > 0 }); emit(); };
+const stamp = (at = Date.now()) => status(statusBase, at);
 const showMsg = t => { ui.msg = t; emit(); };
 
 // ---------- rendering ----------
-function draw() { if (cv && !paintId) paintId = requestAnimationFrame(render); }      // nothing to paint on before start or after stop
-
-function resize() {
-  const dpr = window.devicePixelRatio || 1;
-  cv.width = Math.round(cv.clientWidth * dpr); cv.height = Math.round(cv.clientHeight * dpr);
-  draw();
-}
+// The crosshair lies over the chart, on small canvases of its own, so that a pointer that only moves leaves what is painted under it alone. Everything else calls draw().
+let glass = null, whole = true, madeOf = '';      // glass: what holds them; whole: the next frame paints the chart as well; madeOf: what it was last painted for
+function draw() { whole = true; point(); }
+function point() { if (cv && !paintId) paintId = requestAnimationFrame(render); }      // nothing to paint on before start or after stop
 
 function line(data, sc, from, to, off = 0) {
   ctx.beginPath();
@@ -388,15 +455,24 @@ function drawPrice(sc, from, to, pane) {
   }
 }
 
+/** On the chart itself, and so on a picture of it too: an answer can take long, and on a phone the line under the chart is small. */
+function sayOld() {
+  const text = `Not the latest, from ${new Date(oldAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`, y = panes[0].h - 40;
+  ctx.font = '600 ' + FONT.replace('12px', '13px');
+  ctx.fillStyle = TAG; ctx.fillRect(10, y, ctx.measureText(text).width + 20, 28);
+  ctx.fillStyle = TAG_TEXT; ctx.fillText(text, 20, y + 14);
+  ctx.font = FONT;
+}
+
 /** Words on the chart, on a ground of their own, so that they can be read over bars as well. */
 function onGround(text, x, y, colour) {
   ctx.globalAlpha = 0.85; ctx.fillStyle = BG; ctx.fillRect(x - 4, y - 8, ctx.measureText(text).width + 8, 16); ctx.globalAlpha = 1;
   ctx.fillStyle = colour; ctx.fillText(text, x, y);
 }
 
-function axisTag(y, text, bg, fg = inkOn(bg)) {
-  ctx.fillStyle = bg; ctx.fillRect(plotW(), y - 9, AXW, 18);
-  ctx.fillStyle = fg; ctx.fillText(text, plotW() + 8, y);
+function axisTag(y, text, bg, fg = inkOn(bg), g = ctx) {
+  g.fillStyle = bg; g.fillRect(plotW(), y - 9, AXW, 18);
+  g.fillStyle = fg; g.fillText(text, plotW() + 8, y);
 }
 
 function timeAxis(from, to, H) {
@@ -585,10 +661,18 @@ function drawDrawings(sc, pane) {
 
 function render() {
   paintId = 0;
-  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight, pw = W - AXW, n = state.bars.length;
+  const dpr = window.devicePixelRatio || 1, W = wide = cv.clientWidth, H = cv.clientHeight, pw = W - AXW, n = state.bars.length, of = [W, H, dpr, version].join('|');      // version: whatever the page is told of may change the picture too
+  const seen = n && pw >= 50 && H >= 80;
+  if (whole || of !== madeOf) { whole = false; madeOf = of; chart(dpr, W, H, pw, n, seen); }
+  crosshair(dpr, H, pw, n, seen);
+}
+function chart(dpr, W, H, pw, n, seen) {
+  const cols = Math.round(W * dpr), rows = Math.round(H * dpr);
+  if (cv.width !== cols || cv.height !== rows) { cv.width = cols; cv.height = rows; }      // also when the window went to a screen with other pixels, of which no ResizeObserver tells
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, cols, rows);      // every pixel of the screen: W times 1.25 or 1.5 can end within one, which would keep a trace of what was there
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
-  if (!n || pw < 50 || H < 80) return;
+  if (!seen) return;
   clampView();
   ctx.font = FONT; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const from = Math.max(0, Math.floor(idxAt(0)) - 1), to = Math.min(n - 1, Math.ceil(idxAt(pw)) + 1);
@@ -645,7 +729,7 @@ function render() {
         beside.push([text, pw - 8 - ctx.measureText(text).width, cy > 0 && cy - 17 < head ? Math.max(cy + 9, head + 8) : cy - 9, DIM]);
       }
       const last = state.disp[n - 1], y = Math.round(sc.toY(last.c)) + 0.5;
-      ctx.strokeStyle = last.c >= last.o ? UP : DOWN; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = oldAt ? DIM : last.c >= last.o ? UP : DOWN; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
       for (const words of beside) onGround(...words);
     }
@@ -660,7 +744,7 @@ function render() {
       if (own) tag(own.avg_cost, DIM, TAG_TEXT);
       if (state.showExt && state.ext && here()) tag(state.ext.price, TAG, TAG_TEXT);
       if (state.showLevels && here()) for (const lv of state.levels) tag(lv.price, ACC);
-      tag(last.c, last.c >= last.o ? UP : DOWN);
+      if (oldAt) tag(last.c, TAG, TAG_TEXT); else tag(last.c, last.c >= last.o ? UP : DOWN);      // green or red is a live price
     }
     ctx.fillStyle = DIM;
     for (const v of tk) { const y = sc.toY(v); if (!tags.some(([at]) => Math.abs(at - y) < 14)) ctx.fillText(f(v), pw + 8, y); }      // none looks out from under a tag
@@ -668,24 +752,39 @@ function render() {
     if (!pane.main) ctx.fillRect(0, pane.y, W, 1);
     for (const one of tags) axisTag(...one);
   }
+  if (oldAt) sayOld();
   ctx.fillStyle = EDGE; ctx.fillRect(pw, 0, 1, H); ctx.fillRect(0, H - AXH, W, 1);
   drawDrawings(panes[0].sc, panes[0]);
-
-  // crosshair
+}
+function crosshair(dpr, H, pw, n, seen) {
+  const m = state.mouse, on = seen && m && m.x < pw && m.y < H - AXH, r = on && cv.getBoundingClientRect();
+  glass.style.display = on ? '' : 'none';
+  if (!seen) return;
   let hover = n - 1;
-  const m = state.mouse;
-  if (m && m.x < pw && m.y < H - AXH) {
+  if (on) {
+    const px = (from, by) => (Math.round(from * dpr) + by) / dpr - from + 'px';      // on whole pixels of the screen, where the browser puts the chart as well, or the letters would be blurred
+    /** The pen of one part, on a canvas as large as that part. It writes where the pen of the chart would. */
+    const over = (part, x, y, w, h) => {
+      const c = glass.children[part], g = c.getContext('2d'), left = Math.floor(x * dpr), top = Math.floor(y * dpr), cols = Math.ceil(w * dpr) + 1, rows = Math.ceil(h * dpr) + 1;
+      if (c.width !== cols || c.height !== rows) { c.width = cols; c.height = rows; } else { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cols, rows); }
+      Object.assign(c.style, { left: px(r.left, left), top: px(r.top, top), width: cols / dpr + 'px', height: rows / dpr + 'px' });
+      g.setTransform(dpr, 0, 0, dpr, -left, -top); g.font = FONT; g.textBaseline = 'middle';
+      return g;
+    };
     const i = Math.round(idxAt(m.x)), x = Math.round(X(i)) + 0.5, y = Math.round(m.y) + 0.5;
     if (i >= 0 && i <= n - 1) hover = i;
-    ctx.strokeStyle = CROSS; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - AXH); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
-    const pane = panes.find(p => m.y >= p.y && m.y < p.y + p.h);
-    if (pane) axisTag(m.y, (pane.main ? fmtPrice : fmtFor(INDICATORS[pane.inds[0].id], false))(pane.sc.toV(m.y)), TAG, TAG_TEXT);
-    const label = dateLabel(i);
+    const down = over(0, x - 0.5, 0, 1, H - AXH), across = over(1, 0, y - 0.5, pw, 1);
+    for (const g of [down, across]) {      // both draw the whole cross, of which each shows its part
+      g.strokeStyle = CROSS; g.lineWidth = 1; g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H - AXH); g.moveTo(0, y); g.lineTo(pw, y); g.stroke();
+    }
+    across.setTransform(1, 0, 0, 1, 0, 0); across.clearRect(Math.floor((x - 0.5) * dpr), 0, down.canvas.width, across.canvas.height);      // where they meet it is seen once
+    const pane = panes.find(p => m.y >= p.y && m.y < p.y + p.h), price = over(2, pw, m.y - 9, AXW, 18);
+    if (pane) axisTag(m.y, (pane.main ? fmtPrice : fmtFor(INDICATORS[pane.inds[0].id], false))(pane.sc.toV(m.y)), TAG, TAG_TEXT, price);
+    const label = dateLabel(i), tw = label ? price.measureText(label).width + 16 : 0, lx = Math.min(pw - tw, Math.max(0, x - tw / 2)), day = over(3, lx, H - AXH + 1, tw, AXH - 1);
     if (label) {
-      const tw = ctx.measureText(label).width + 16, lx = Math.min(pw - tw, Math.max(0, x - tw / 2));
-      ctx.fillStyle = TAG; ctx.fillRect(lx, H - AXH + 1, tw, AXH - 1);
-      ctx.fillStyle = TAG_TEXT; ctx.fillText(label, lx + 8, H - AXH / 2);
+      day.fillStyle = TAG; day.fillRect(lx, H - AXH + 1, tw, AXH - 1);
+      day.fillStyle = TAG_TEXT; day.fillText(label, lx + 8, H - AXH / 2);
     }
   }
   updateLegends(hover);
@@ -846,7 +945,7 @@ function resetView() {   // default bar width, latest bars in view, automatic pr
 
 // ---------- pointer / keyboard (from start to stop) ----------
 function bindEvents() {
-  const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const pos = e => { const r = cv.getBoundingClientRect(); wide = cv.clientWidth; return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const inMain = m => m.x < plotW() && m.y < panes[0].h;
   /** A price range moved by so many pixels. */
   const moved = (yr, by, hgt) => { const dv = by / hgt * (yr.b - yr.a); return { ...yr, a: yr.a + dv, b: yr.b + dv }; };
@@ -864,7 +963,8 @@ function bindEvents() {
   // Fingers. One does what the mouse does, but places a point where it is lifted, as until then a second one may come. Two zoom around the point
   // between them and move with it, and what the first had begun is taken back. When one of them is lifted, the other goes on panning.
   const fingers = new Map();      // where each finger on the canvas is
-  let pinch = null, tapping = false, chosen = null, rests = null;      // tapping: a finger is down to place a point; chosen: the drawing that was selected before the first finger came; rests: where a finger came down on the bars
+  pinch = null;
+  let tapping = false, chosen = null, rests = null;      // tapping: a finger is down to place a point; chosen: the drawing that was selected before the first finger came; rests: where a finger came down on the bars
   function takeBack() {
     const { dd, axis } = state;
     if (dd && dd.moved) { state.undo.pop(); const d = dlist().find(x => x.id === dd.id); if (d) d.pts = dd.orig; }
@@ -955,9 +1055,10 @@ function bindEvents() {
       // with a hand-set price range the chart also moves up and down; on the automatic fit it only moves sideways
       if (g.yr && sc) state.yr = moved(g.yr, m.y - g.y, sc.hgt);
     } else if (state.bars.length && !state.tool) {
-      const hit = findDrawing(m.x, m.y);
+      const hit = findDrawing(m.x, m.y), was = state.hoverId;
       state.hoverId = hit ? hit.d.id : null;
       cv.style.cursor = hit ? (hit.handle >= 0 ? 'move' : 'grab') : onPriceAxis(m) ? 'ns-resize' : onTimeAxis(m) ? 'ew-resize' : '';
+      if (state.hoverId === was) return point();      // else the drawing under it is painted as such
     }
     draw();
   });
@@ -1133,13 +1234,19 @@ async function loadQuotes(symbols) {
   } catch { quiet.quotes = 0; /* keep the last quotes */ }
 }
 const held = () => state.holdings.positions.map(p => p.symbol).filter(Boolean);
-/** The holdings, each with its gain at the latest quote, and then the quotes of those that were not known before. */
+/** The holdings, each with its gain at the latest quote. Until these are here for the first time, their shares and average costs, which wait for no price and so come long before. */
 async function loadHoldings() {
-  const known = held(), run = pending;
+  const run = pending;
+  if (!state.holdings.generated) getJSON('/api/holdings?gain=0').then(got => { if (run === pending && !state.holdings.generated) showHoldings(got); }).catch(() => { /* the whole answer is on its way */ });
   let got;
   try { got = await getJSON('/api/holdings'); } catch { quiet.holdings = 0; if (run === pending && !state.holdings.generated) { state.unread = true; renderWatch(); } return; }          // keep the last holdings
   if (run !== pending) return;
   heard('holdings', state.holdings, got);
+  await showHoldings(got);
+}
+/** Puts them on screen, and reads the quotes of those that were not known before. */
+async function showHoldings(got) {
+  const known = held();
   state.holdings = got; state.unread = false; renderWatch(); draw();
   if (!readOnlyRun) await loadQuotes(held().filter(s => !known.includes(s) && !state.watch.includes(s)));
 }
@@ -1182,7 +1289,9 @@ function show(key, value) { state[key] = value; if (!readOnlyRun) LS.set(key, va
 function setSymbol(sym, id = state.interval) {
   sym = symbolOf(sym);
   const failed = shown === sym && !state.bars.length;          // its answer is in and brought no bars: choosing it again asks again
-  if (!cv || !sym || (sym === state.symbol && !failed)) return;
+  if (!cv || !sym) return;
+  if (sym === state.symbol && !failed) return retitle();      // told a second time, once the page is drawn anew: a chart that was there at once had its price in the title before the router wrote it
+  onward = follows(state.symbol, sym);
   show('interval', id); show('symbol', sym); state.yr = state.ext = null;
   setTool(''); select(null); emit(); load(true);
 }
@@ -1192,7 +1301,7 @@ function setIntervalId(id) {
   emit(); load(true);
 }
 /** Reads the whole chart that is shown again. The live prices bring only the newest bars, so what was missed while the computer slept comes with this. */
-function reload() { if (cv) { state.yr = null; load(true); } }
+function reload() { if (cv) { state.yr = null; load(true, true); } }
 /** Hides the owner's share counts, and the price in the tab's title. */
 function setCovered(is) {
   if (is === covered) return;
@@ -1262,7 +1371,12 @@ function legend() {
 /** Runs the chart on a canvas until stop(). A read-only chart can be panned and zoomed; it has no keys, its drawings cannot be changed, and it keeps nothing. */
 function start(canvas, { symbol, interval, readOnly = false, hideAmounts = false, cost }) {
   stop();
-  cv = canvas; ctx = cv.getContext('2d'); readOnlyRun = readOnly; masked = hideAmounts; ownCost = cost;
+  cv = canvas; ctx = cv.getContext('2d'); wide = cv.clientWidth;
+  glass = Object.assign(document.createElement('div'), { ariaHidden: 'true' });
+  glass.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;display:none';
+  for (let k = 0; k < 4; k++) { const c = document.createElement('canvas'); c.style.position = 'absolute'; glass.append(c); }
+  cv.after(glass);
+  readOnlyRun = readOnly; masked = hideAmounts; ownCost = cost;
   Object.assign(state, saved(), readOnly && plain); mergeDrawings();
   show('symbol', symbolOf(symbol)); show('interval', interval);
   applyTheme();
@@ -1273,7 +1387,8 @@ function start(canvas, { symbol, interval, readOnly = false, hideAmounts = false
   });
   bindEvents();
   for (const type of ['pointerdown', 'pointermove', 'wheel']) on(cv, type, wake);
-  const size = new ResizeObserver(resize);
+  on(cv, 'contextrestored', draw);      // the browser had dropped the picture
+  const size = new ResizeObserver(draw);
   size.observe(cv); ends.push(() => size.disconnect());
   setTool(''); load(true); refreshQuotes();
   every(5000, () => { if (due('chart', 5000)) liveTick(); });
@@ -1285,21 +1400,22 @@ function start(canvas, { symbol, interval, readOnly = false, hideAmounts = false
   }
   on(document, 'visibilitychange', () => { if (!document.hidden) { wake(); liveTick(); refreshQuotes(); } });
   on(window, 'vc-sheet', () => { wake(); pending = {}; loadTrades(); refreshQuotes(); });      // what was asked before the Sheet was read is too old
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
+  if (document.fonts && document.fonts.ready) { document.fonts.ready.then(draw); on(document.fonts, 'loadingdone', draw); }      // a font can also come later, with the first letter that needs it
 }
 /** Ends the run: nothing listens, ticks or paints any more, and an answer still on its way changes nothing. The title is the router's again. */
 function stop() {
   if (!cv) return;
+  keepShown(); oldAt = 0; onward = '';
   ends.forEach(end => end()); ends = [];
   cancelAnimationFrame(paintId); paintId = 0;
   clearTimeout(viewTimer); viewKey = '';
   loadToken++; pending = {}; shown = '';
-  cv = ctx = null; panes = []; frameKey = '';
+  glass.remove(); cv = ctx = glass = null; whole = true; madeOf = ''; panes = []; frameKey = '';
   Object.assign(state, fresh()); Object.assign(ui, blank());
 }
 
 export {
   state, ui, INDICATORS, INTERVALS, TOOLS, start, stop, setHideAmounts, setCost, setCovered, subscribe, subscribeFrame, getVersion, getFrame, legend,
-  setSymbol, setIntervalId, reload, setType, toggle, setTool, select, selected, setStyle, removeDrawing, duplicateSelected, clearDrawings, undo,
+  setSymbol, expectSymbol, setIntervalId, reload, setType, toggle, setTool, select, selected, setStyle, removeDrawing, duplicateSelected, clearDrawings, undo,
   addInd, removeInd, updateInst, setWatch, snapshot, fmtQty, dlist, zoom, resetView, lastBars,
 };

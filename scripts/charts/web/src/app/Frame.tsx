@@ -1,6 +1,6 @@
 // What stands around every page: the bars, the main answer that most pages are drawn from, the palette, the keys, and the panel with one holding.
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { prepare, refresh, retry, turn, useSavedAnswer } from '../data/client';
+import { SILENT, SLOW, prepare, refresh, retry, turn, useAged, useSavedAnswer } from '../data/client';
 import { ScopeContext, type Scope } from '../data/scope';
 import { rise } from '../ds/Motion';
 import { told } from '../figures/format';
@@ -13,18 +13,18 @@ import { Dialog } from '../ds/Dialog';
 import { cx } from '../ds/cx';
 import { moment } from './Controls';
 import { BottomBar, Covers, Navbar, Tabs } from './Navbar';
-import { Holding, MARKETS, MONEY, Palette, Place, Year } from './pages';
+import { Holding, Keys, MARKETS, MONEY, Palette, Place, Year } from './pages';
 import { Behind, Panel } from './Panel';
 import { Link, opener, pickPortfolio, visit, type Here } from './place';
 import { HOLDING, TOTAL, YEAR, chartPath, holdingPath, sectionOf } from './routes';
 import { useBasis, useCurrency } from './settings';
 import { HomeWaiting, Waiting } from './Waiting';
-import { KEYS, around, useShortcuts } from './shortcuts';
+import { around, useShortcuts } from './shortcuts';
 
 export function Frame({ page, symbol, p, path, search: choices, panel }: Here) {
   const [base] = useCurrency(), [basis] = useBasis(), [syncing, setSyncing] = useState(false), [searching, setSearching] = useState(false), [listing, setListing] = useState(false);
   const covers = !page || page.every ? TOTAL : p, asked = useMemo<Scope>(() => ({ base, basis, p: covers }), [base, basis, covers]);
-  const { data: D, saved, error, ended, waiting, at } = useSavedAnswer('/api/portfolio', asked);
+  const { data: D, saved, error, ended, waiting, at } = useSavedAnswer('/api/portfolio', asked), away = useAged(), aged = !error && away || (saved ? at : 0);      // `aged`: when figures came that are from an earlier visit, or from before one was away
   // The page follows the answer on screen, not the choice just made, so an amount never stands beside the wrong currency. It never shows another portfolio's.
   const scope = useMemo<Scope>(() => D ? { base: D.base, basis: D.basis, p: D.portfolio } : asked, [D?.base, D?.basis, D?.portfolio, asked]);      // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => turn(asked), [asked]);
@@ -38,7 +38,7 @@ export function Frame({ page, symbol, p, path, search: choices, panel }: Here) {
   const sync = async () => {
     if (syncing) return;
     setSyncing(true);
-    try { await fetch('/api/sync'); } catch { /* the dot turns amber */ }
+    try { await fetch('/api/sync', { signal: AbortSignal.timeout(SILENT) }); } catch { /* the dot turns amber */ }
     window.dispatchEvent(new Event('vc-sheet'));      // for the two pages under Markets, which ask for what they need themselves
     await refresh();
     setSyncing(false);
@@ -52,19 +52,19 @@ export function Frame({ page, symbol, p, path, search: choices, panel }: Here) {
   const likely = (name?: string) => { const ticker = name && named(name); if (ticker) prepare('/api/holding', { base: scope.base, basis: scope.basis, ticker }); };
   useEffect(() => { if (page === HOLDING) likely(symbol); if (panel) { const next = around(panel, named); likely(next.after); likely(next.before); } });
   useGiveBack(panel, path, named);
-  const review = D && lookBack(D).year, bars = { page, p, fresh: { D, error, ended, at, saved, syncing, sync }, search: () => setSearching(true), list: () => setListing(true), review };
+  const review = D && lookBack(D).year, bars = { page, p, fresh: { D, error, ended, at: aged || at, saved: aged > 0, syncing, sync }, search: () => setSearching(true), list: () => setListing(true), review };
   useShortcuts({ ...bars, choices, open, step: panel ? step : undefined });
 
   const chart = page?.id === 'chart', shows = !Markets && !!D && D.portfolio === covers;
   const signIn = <Stopped error={error}><button className={PRESS} onClick={() => location.reload()}>Sign in again</button></Stopped>;      // middleware.js then leads to the sign-in page, and back here
   const body = ended ? signIn : page === YEAR ? <Year year={symbol!} />
-    : Markets ? <Markets key={page.id} symbol={symbol} />
+    : Markets ? <Markets key={page.id} symbol={symbol} D={D?.portfolio === TOTAL ? D : undefined} at={at} saved={saved} />
     : !Money ? <Nothing path={path} />
     : D && shows ? <div aria-busy={waiting}>{error && <Late error={error} at={at} />}<LateAbove value={!!error}><Money key={page.id} D={D} symbol={symbol} /></LateAbove></div>
     : error ? <Stopped error={error}><Retry />{covers !== TOTAL && <button className={PRESS} onClick={() => pickPortfolio(TOTAL)}>Show the Total</button>}</Stopped>
     : page.id === 'home' ? <HomeWaiting key={covers} /> : <Waiting key={covers} />;
   // What is on screen until the figures asked for are here. It stands in the margin over the page, so nothing moves when it goes.
-  const until = D && shows && (waiting || error) && [saved && !error && `As of ${moment(at)}`, D.base !== base && `Still in ${D.base}`, D.basis !== basis && STILL[D.basis]].filter(Boolean).join(' · ');
+  const until = D && shows && (waiting || error || aged > 0) && [aged > 0 && !error && `As of ${moment(aged)}`, D.base !== base && `Still in ${D.base}`, D.basis !== basis && STILL[D.basis]].filter(Boolean).join(' · ');
   return (
     <ScopeContext value={scope}>
       {page === YEAR ? <main tabIndex={-1}><Place what={symbol}>{body}</Place></main> : <div className={cx('flex min-h-dvh flex-col', chart && 'h-dvh overflow-hidden')}><Behind covered={!!panel}>
@@ -81,8 +81,7 @@ export function Frame({ page, symbol, p, path, search: choices, panel }: Here) {
       {panel && <Panel ticker={panel}>{ended ? signIn : <Place what={panel}><Holding ticker={panel} /></Place>}</Panel>}
       {searching && <Place shut={() => setSearching(false)}><Palette page={page} choices={choices} asked={asked} sync={sync} close={() => setSearching(false)} /></Place>}
       <Dialog open={listing} onClose={() => setListing(false)} title="Keyboard shortcuts">
-        <dl className="m-0 grid grid-cols-[auto_1fr] items-baseline gap-x-5 gap-y-2 text-[13px]">{KEYS.map(([keys, does]) => <div key={keys} className="contents"><dt><kbd className="whitespace-nowrap rounded bg-raised px-1.5 py-0.5 font-sans text-[12px] font-semibold text-ink">{keys}</kbd></dt><dd className="m-0 text-dim">{does}</dd></div>)}</dl>
-        <p className="mb-0 mt-4 text-[12px] leading-normal text-dim">Single keys do nothing while you type, on the chart page, or when they are turned off.</p>
+        <Place name="This list"><Keys /></Place>
       </Dialog>
     </ScopeContext>
   );
@@ -123,7 +122,7 @@ const PRESS = cx(BTN, 'max-md:min-h-11');
 const Stopped = ({ error, children }: { error: string; children: ReactNode }) => <div role="alert" className="grid min-h-[60vh] place-content-center justify-items-center gap-4 p-10 text-center text-[13.5px] text-dim">{told(error)}<span className="flex justify-center gap-2">{children}</span></div>;
 /** Over the last good figures, when newer ones could not be read. */
 const Late = ({ error, at }: { error: string; at: number }) => <div role="status" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-due/40 bg-due/10 px-4 py-2.5 text-[13px] leading-snug text-ink">
-  <span className="min-w-0 flex-1">Could not read the newest figures. These are from {moment(at)}. <span className="text-text">{told(error)}</span></span><Retry /></div>;
+  <span className="min-w-0 flex-1">{error === SLOW ? 'The newest figures are not here yet.' : 'Could not read the newest figures.'} These are from {moment(at)}. <span className="text-text">{told(error)}</span></span><Retry /></div>;
 function Retry() {
   const [trying, setTrying] = useState(false);
   return <button className={PRESS} aria-disabled={trying} onClick={async () => { if (trying) return; setTrying(true); await retry(); setTrying(false); }}>{trying ? 'Reading…' : 'Retry'}</button>;

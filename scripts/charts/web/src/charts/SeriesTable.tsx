@@ -1,6 +1,7 @@
 // A chart as a table: a row for each date and a column for each line, in the room of the chart.
 import { useMemo } from 'react';
 import type { Mark, SeriesAnswer, SeriesKind } from '../data/api';
+import { SOON } from '../data/saved';
 import { Fig, type At } from '../figures/Fig';
 import { dated, type Style } from '../figures/format';
 import { cx } from '../ds/cx';
@@ -12,10 +13,13 @@ const PARTS: Partial<Record<SeriesKind, string>> = { volatility: 'volatility', s
 /** What tells a line's figures from those of the others, as the expected values of the tests have it. */
 export const markOf = (a: SeriesAnswer, { id, role }: Line): At => ({ period: a.kind.startsWith('holding_') ? undefined : a.period, method: a.method ?? undefined, bench: role === 'index' ? id : undefined,
   view: /^index/.test(a.kind) && id !== 'SPY' ? id : undefined, part: a.kind !== 'value' ? PARTS[a.kind] : role === 'me' ? 'value' : role });
+const last = (values: (number | null)[]) => values.findLastIndex(v => v != null);
+/** Whether it is a copy of an earlier visit, which has no value of the latest days (data/keep.ts): then no line comes to the end. Of one that is of now at least one does. */
+export const cut = (a: SeriesAnswer) => !a.withheld && a.lines.length > 0 && a.lines.every(l => l.values.at(-1) == null);
 /** The value of a line on a day, as a figure with its marks. An index is nobody's gain or loss, and a column of green says nothing: no colour. */
 export function Point({ a, line, i, fig, as, of }: { a: SeriesAnswer; line: Line; i: number; fig: string; as: Style; of?: string }) {
-  const value = line.values[i] ?? null;
-  return <Fig id={fig} v={{ value, ...(value == null ? { missing: 'There is no value for this day.' } : {}) }} as={as} toned={false} row={of ? `${of}|${a.dates[i]}` : a.dates[i]} {...markOf(a, line)} />;
+  const value = line.values[i] ?? null, soon = cut(a) && i > last(line.values);
+  return <Fig id={fig} v={{ value, ...(value == null ? { missing: soon ? SOON : 'There is no value for this day.' } : {}) }} as={as} toned={false} row={of ? `${of}|${a.dates[i]}` : a.dates[i]} {...markOf(a, line)} />;
 }
 
 const NONE: Mark[] = [];

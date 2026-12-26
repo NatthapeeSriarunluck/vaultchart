@@ -42,7 +42,7 @@ export function HomeChart({ D }: { D: PageProps['D'] }) {
       <span className="flex-1" /><Seg label="Period" items={PERIOD_ITEMS} value={period} onChange={setPeriod} />
     </div>
     <div ref={box} className="relative">
-      <SeriesPlot {...chart} kind={mode} period={period} method={mode === 'return' ? 'simple' : undefined} className="h-80 max-md:h-[220px]" onPick={pick} hint="Enter shows the transactions of that day." picked={picked?.date} />
+      <SeriesPlot {...chart} kind={mode} period={period} method={mode === 'return' ? 'simple' : undefined} others={[mode === 'value' ? { kind: 'return', method: 'simple' } : { kind: 'value' }]} className="h-80 max-md:h-[220px]" onPick={pick} hint="Enter shows the transactions of that day." picked={picked?.date} />
       {picked && <DayTrades key={picked.date} {...picked} width={box.current?.clientWidth ?? 0} close={() => setOpen(undefined)} />}
     </div>
     <p className="mb-0 mt-3 text-note text-dim"><BelowHigh v={D.falls.investments_now} base={scope.base} /></p>
@@ -58,9 +58,9 @@ function BelowHigh({ v, base }: { v: Figure; base: Currency }) {
 
 const SIDES: Record<TradeRow['action'], string> = { BUY: 'Bought', SELL: 'Sold', DIVIDEND: 'Dividend', INTEREST: 'Interest', FEE: 'Fee', DEPOSIT: 'Deposit', WITHDRAW: 'Withdrawal' };
 const ROOMY = 340;      // px, the width of the layer where there is room for it
-/** The transactions of one day, in a small layer at that day of the chart. Esc closes it and goes back to the chart; so does a click elsewhere, or moving on with Tab. */
+/** The transactions of one day, never from a copy, as that there were none may not be true any more. They stand in a small layer at that day of the chart. Esc closes it and goes back to the chart; so does a click elsewhere, or moving on with Tab. */
 function DayTrades({ date, x, y, width, close }: Picked & { width: number; close: () => void }) {
-  const { data: T, error } = useScoped('/api/trades'), layer = useRef<HTMLDivElement>(null), rows = T?.rows.filter(r => r.date === date), latest = useRef(close), from = useRef<HTMLElement>(null), back = () => { from.current?.focus({ preventScroll: true }); latest.current(); };
+  const { data, saved, error } = useScoped('/api/trades'), T = saved ? undefined : data, layer = useRef<HTMLDivElement>(null), rows = T?.rows.filter(r => r.date === date), latest = useRef(close), from = useRef<HTMLElement>(null), back = () => { from.current?.focus({ preventScroll: true }); latest.current(); };
   useEffect(() => { latest.current = close; });
   useEffect(() => {
     from.current ??= document.activeElement as HTMLElement | null;

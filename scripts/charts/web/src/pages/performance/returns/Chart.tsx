@@ -6,7 +6,7 @@ import { BOX } from '../../../charts/SeriesChart';
 import { SeriesPlot, type SeriesPlotProps } from '../../../charts/SeriesPlot';
 import { finer, type Role } from '../../../charts/scale';
 import type { Currency, Method, SeriesAnswer } from '../../../data/api';
-import { PERIOD_NAME } from '../../../data/periods';
+import { METHOD_ITEMS, PERIOD_NAME } from '../../../data/periods';
 import { useScope, useScoped } from '../../../data/scope';
 import { Section } from '../../../ds/Section';
 import { dated, formats, pct, write, type Style } from '../../../figures/format';
@@ -47,8 +47,9 @@ const charts = (who: string, base: Currency, method: Method, named: Indexes['nam
 export function Chart({ main, I: { named, bm }, period, method, shade }: ReturnsPart & { shade?: string }) {
   const { base } = useScope(), [asked, setMode] = useChoice<Mode>('view'), modes = MODES.filter(([id]) => id !== 'cash' || main.cash), mode = modes.some(([id]) => id === asked) ? asked : 'return', who = whose(main);
   const kind = useMemo(() => charts(who, base, method, named), [who, base, method, named])[mode], q = { kind: mode, r: period, m: mode === 'return' ? method : undefined, bm: mode === 'return' ? bm : undefined };
+  const others = [...METHOD_ITEMS.map(([m]) => ({ kind: 'return' as const, method: m, bm })), ...modes.filter(([id]) => id !== 'return').map(([id]) => ({ kind: id }))];
   // The heading names the chart that is drawn, which is the one before while this one is on its way.
   const { data: a } = useScoped('/api/series', q), on = { mode: a ? MODES.find(([id]) => id === a.kind)![0] : mode, period: a?.period ?? period, method: a?.method ?? method };
   return <Section title="Day by day" scope={`${on.mode === 'return' ? methodName(on.method) : NAMES[on.mode]}, ${PERIOD_NAME[on.period].toLowerCase()}`} control={<Seg label="Chart" items={modes} value={mode} onChange={setMode} />} note={NOTES[on.mode]?.(on.method, named.length > 0, main.portfolio === TOTAL) || undefined}>
-    <SeriesPlot {...kind} kind={mode} period={period} method={q.m} bm={q.bm} shade={shade} className={BOX} /></Section>;
+    <SeriesPlot {...kind} kind={mode} period={period} method={q.m} bm={q.bm} others={others} shade={shade} className={BOX} /></Section>;
 }

@@ -65,13 +65,13 @@ test('there are no candles of a fund with one price a day, nor of a holding that
   await expect(price(page).getByRole('group', { name: 'Price as' })).toHaveCount(0);
   expect(charts).toEqual([]);
   await open(page, '/markets/chart/NVDA');
-  const { width } = (await page.locator('main canvas').first().boundingBox())!;
+  const { width } = (await page.locator('main canvas[role="img"]').first().boundingBox())!;
   await page.getByRole('link', { name: 'Open KO as a holding' }).click();
   await price(page).getByRole('button', { name: 'Price', exact: true }).click();
   await expect(price(page).getByRole('slider', { name: /^Price in / })).toBeVisible();
   await expect(price(page).getByRole('group', { name: 'Price as' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  expect((await page.locator('main canvas').first().boundingBox())!.width).toBe(width);
+  expect((await page.locator('main canvas[role="img"]').first().boundingBox())!.width).toBe(width);
   await expect(page.locator('main [data-fig="F365"]')).toContainText('NVDA');
   expect(new Set(charts.map(c => c.split(' ')[0]))).toEqual(new Set(['NVDA']));
 });

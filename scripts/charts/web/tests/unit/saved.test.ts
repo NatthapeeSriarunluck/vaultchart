@@ -1,6 +1,7 @@
 // The copies of the last good answers (docs/vaultchart/spec.md, 7.6): what is given back, what is not, and that they never cost the owner anything else that is kept.
-import { beforeEach, expect, test, vi } from 'vitest';
-import { dropCopies, dropCopy, dropOldCopies, readCopy, saveCopy } from '../../src/data/saved';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { saveCopy } from '../../src/data/keep';
+import { dropCopies, dropCopy, dropOldCopies, knownOf, readCopy } from '../../src/data/saved';
 
 let kept: Map<string, string>, limit: number;
 const size = () => [...kept].reduce((sum, [k, v]) => sum + k.length + v.length, 0);
@@ -36,8 +37,31 @@ test('there is one for each portfolio, currency, cost basis and choice of indexe
 });
 
 test('other answers are not kept', () => {
-  for (const other of ['/api/lots?base=THB&basis=average&p=Total', '/api/health?', '/api/portfolio?', '/api/portfolio?p=Total']) saveCopy(other, said(), 1);
+  for (const other of ['/api/plan/rebalance?base=THB&basis=average&p=Total', '/api/plan/goal?base=THB&basis=average&p=Total&monthly=5&rate=1&years=2', '/api/reviews?base=THB&basis=average', '/api/memos?', '/api/journal?', '/api/health?', '/api/portfolio?', '/api/portfolio?p=Total']) saveCopy(other, said(), 1);
   expect(kept.size).toBe(0);
+});
+
+test('the answer of a page comes back only for what it was asked for, by its own words', () => {
+  const at = '/api/series?base=THB&basis=average&p=Total&kind=value&r=1Y&m=simple&bm=SPY', value = { base: 'THB', basis: 'average', portfolio: 'Total', kind: 'value', period: '1Y', method: null, as_of: '2026-05-20', dates: ['2025-05-20', '2025-11-20'], lines: [], marks: [] }, now = Date.now();
+  saveCopy(at, JSON.stringify(value), now);
+  expect(readCopy(at)).toMatchObject({ data: value, at: now });
+  for (const [from, to] of [['Total', 'Quality'], ['THB', 'USD'], ['average', 'fifo'], ['1Y', 'ALL'], ['=value', '=return'], ['bm=SPY', 'bm=QQQ'], ['simple', 'time']]) expect(readCopy(at.replace(from, to)), to).toBeUndefined();
+  for (const wrong of [{ base: 'USD' }, { basis: 'fifo' }, { portfolio: 'Quality' }, { period: 'ALL' }, { kind: 'return' }, { method: 'money' }]) {
+    saveCopy(at, JSON.stringify({ ...value, ...wrong }), now);
+    expect(readCopy(at), JSON.stringify(wrong)).toBeUndefined();
+    expect(names()).toEqual([]);
+  }
+  const held = '/api/holding?base=THB&basis=average&ticker=KO';
+  saveCopy(held, JSON.stringify({ base: 'THB', basis: 'average', portfolio: 'Total', ticker: 'AAPL' }), now);
+  expect(readCopy(held), 'another holding').toBeUndefined();
+});
+
+test('the answer of a page is not shown when it is older than a week, or from a time that is still to come', () => {
+  const at = '/api/trades?base=THB&basis=average&p=Total', now = Date.now(), DAY = 86_400_000;
+  for (const [when, there] of [[now - 6 * DAY, true], [now - 8 * DAY, false], [now + DAY, false]] as const) {
+    saveCopy(at, JSON.stringify({ ...JSON.parse(said()), as_of: '2026-05-20', rows: [] }), when);
+    expect([!!readCopy(at), names().length], String(when - now)).toEqual([there, +there]);
+  }
 });
 
 test.each([
@@ -122,4 +146,25 @@ test('while the app is being worked on there is no build to name, and copies wor
   vi.stubGlobal('document', { querySelector: () => ({ src: 'http://127.0.0.1:5173/src/main.tsx' }) });
   saveCopy(url(), said(), 1);
   expect(names()).toEqual(['vc.cache.dev.Total.THB.average.usual']);
+});
+
+test('the answers of single pages give way first, and never take the place of a main one', () => {
+  const now = Date.now(), lots = (p: string) => `/api/trades?base=THB&basis=average&p=${p}`, page = JSON.stringify({ ...JSON.parse(said('Total', 'THB', 'average', 900_000)), as_of: '2026-05-20', rows: [] });
+  saveCopy(url('Total'), said('Total', 'THB', 'average', 900_000), now - 4);
+  saveCopy(lots('Total'), page, now - 3);
+  expect(readCopy(lots('Total'))?.at).toBe(now - 3);
+  saveCopy(url('Quality'), said('Quality', 'THB', 'average', 900_000), now - 2);
+  expect([readCopy(url('Total'))?.at, readCopy(lots('Total')), readCopy(url('Quality'))?.at], 'the page went, though it was newer than the Total').toEqual([now - 4, undefined, now - 2]);
+  saveCopy(lots('Total'), page, now - 1);
+  expect([readCopy(url('Total'))?.at, readCopy(lots('Total')), readCopy(url('Quality'))?.at]).toEqual([now - 4, undefined, now - 2]);
+});
+
+describe('what a server that has just started is told', () => {
+  const answer = (more: object = {}) => ({ portfolio: 'Total', first_trade: '2024-03-01', summary: { value: { value: 987654.32 } }, holdings: [{ ticker: 'AAPL', name: 'Apple', shares: { value: 12.5 }, value: { value: 4321 } }, { ticker: 'KT-X.BKFUND' }], closed: [{ ticker: 'BTC-USD', total: { value: 77 } }], ...more });
+  test('the day of the first trade and the names of what is held and was sold, and no amount', () => expect(knownOf(answer())).toBe('2024-03-01;AAPL,KT-X.BKFUND;BTC-USD'));
+  test('a name that no header can hold is left out, as it would keep the request from leaving', () => expect(knownOf(answer({ holdings: [{ ticker: 'AAPL' }, { ticker: '\u0e01\u0e02' }, { ticker: 'A\nB' }, { ticker: 'A,B' }, {}, null] }))).toBe('2024-03-01;AAPL;BTC-USD'));
+  test.each<[string, unknown]>([
+    ['no answer', undefined], ['nothing in it', {}], ['null', null], ['a text', 'x'], ['another portfolio', answer({ portfolio: 'Growth' })], ['no trades', answer({ holdings: [], closed: [] })], ['no first day', answer({ first_trade: undefined })],
+    ['a day no header can hold', answer({ first_trade: '2024\n03-01' })], ['lists that are none', answer({ holdings: 5, closed: 'x' })], ['more than the server takes', answer({ holdings: Array.from({ length: 300 }, (_, i) => ({ ticker: `LONG${i}` })) })],
+  ])('nothing for %s', (_, data) => expect(knownOf(data)).toBe(''));
 });

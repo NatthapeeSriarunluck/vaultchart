@@ -20,6 +20,8 @@ function listen(page: Page) {
   return asked;
 }
 const once = (symbol: string, interval: string) => [`chart ${symbol} ${interval}`, `ext ${symbol}`, `levels ${symbol}`, `trades ${symbol}`];
+/** A minute goes by, after which a chart that was left is no longer the latest. */
+const aMinute = async (page: Page) => page.clock.setFixedTime(await page.evaluate(() => Date.now()) + 60_000);
 /** The answer to a search comes when it is let go. */
 async function holdSearch(page: Page) {
   let go = () => {}, asked = () => {};
@@ -37,12 +39,77 @@ test('a symbol that is chosen is asked for once, wherever it is chosen', async (
     ['in the palette', 'KO', async () => { await page.keyboard.press('Control+k'); await page.keyboard.type('KO'); await page.getByRole('option', { name: /^KO .*open the chart/i }).or(page.getByRole('option', { name: /^KO .*(NYSE|Coca)/ })).last().click(); }],
     ['with Back', 'TSLA', () => page.goBack()]];
   for (const [how, symbol, choose] of ways) {
+    await aMinute(page);
     asked.length = 0;
     await choose();
     await expect(page).toHaveTitle(new RegExp(`^${symbol} [\\d,.]+ · `));
     await shown(page);
-    expect.soft([...asked].sort(), how).toEqual(once(symbol, '1d'));
+    const others = asked.filter(what => what.split(' ')[1] !== symbol);
+    expect.soft(asked.filter(what => !others.includes(what)).sort(), how).toEqual(once(symbol, '1d'));
+    expect.soft(others.length ? others : ['chart'], `${how}: of the others at most the chart of one, that may be next`).toEqual([expect.stringMatching(/^chart/)]);
   }
+});
+
+test('a chart that was left a moment ago is there without being asked for again', async ({ page }) => {
+  await open(page, '/markets/chart/SPY?i=1d');
+  await panel(page, 'NVDA').click();
+  await expect(page).toHaveTitle(/^NVDA [\d,.]+ · /);
+  await shown(page);
+  const asked = listen(page), newest = page.waitForRequest(r => { const q = new URL(r.url()).searchParams; return q.get('symbol') === 'SPY' && q.has('recent'); }, { timeout: 4000 });
+  await page.goBack();
+  await expect(page).toHaveTitle(/^SPY [\d,.]+ · /);
+  await newest;                                  // before the next of the five seconds could bring them
+  await shown(page);
+  expect([...asked].sort()).toEqual(once('SPY', '1d').slice(1));
+  asked.length = 0;
+  await panel(page, 'NVDA').click();
+  await expect(page, 'also from a row').toHaveTitle(/^NVDA [\d,.]+ · /);
+  await shown(page);
+  expect([...asked].sort()).toEqual(once('NVDA', '1d').slice(1));
+});
+
+test('a row under a resting mouse or with the focus has its chart read before it is opened, and one that is passed over has not', async ({ page }) => {
+  await open(page, '/markets/chart/SPY?i=1d');
+  const asked = listen(page), charts = () => asked.filter(a => a.startsWith('chart'));
+  for (const symbol of ['AAPL', 'KO', 'TSLA']) await panel(page, symbol).dispatchEvent('pointerover', { pointerType: 'mouse' }).then(() => panel(page, symbol).dispatchEvent('pointerout', { pointerType: 'mouse' }));
+  await page.waitForTimeout(300);
+  expect(charts(), 'passed over').toEqual([]);
+  await panel(page, 'NVDA').hover();
+  await expect.poll(charts).toEqual(['chart NVDA 1d']);
+  await page.waitForLoadState('networkidle');
+  await panel(page, 'NVDA').click();
+  await expect(page).toHaveTitle(/^NVDA [\d,.]+ · /);
+  await shown(page);
+  expect([...asked].sort()).toEqual(once('NVDA', '1d'));
+  await page.mouse.move(400, 400);
+  await panel(page, 'KO').focus();
+  await expect.poll(charts).toEqual(['chart NVDA 1d', 'chart KO 1d']);
+});
+
+for (const width of [1440, 360]) test(`a chart that was left a minute ago is there at once and says that it is not the latest, for as long as that takes, at ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await open(page, '/markets/chart/SPY?i=1d');
+  const line = page.locator('main footer'), said = line.getByRole('status'), chart = page.getByRole('region', { name: 'Chart', exact: true }), box = await page.locator('main canvas[role="img"]').boundingBox();
+  await page.evaluate(() => { history.pushState(null, '', '/markets/chart/NVDA?i=1d'); dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(page).toHaveTitle(/^NVDA [\d,.]+ · /);
+  await shown(page);
+  await aMinute(page);
+  let land = () => {};
+  const held = new Promise<void>(done => { land = done; });
+  await page.route(url => url.pathname === '/api/chart', async route => { await held; await route.continue(); });
+  await page.goBack();
+  await expect(said).toHaveText('Not the latest, from 19:30');
+  await expect(line).toContainText('Loading SPY…');
+  await expect(chart.locator('b').first()).toHaveText('SPY');
+  await expect(page).toHaveTitle('SPY · Vaultchart');      // no price
+  await expect(page.locator('#root')).not.toContainText('Live, updated');
+  expect(await page.locator('main canvas[role="img"]').boundingBox(), 'the chart keeps its room').toEqual(box);
+  await page.waitForTimeout(5500);                         // a tick of the live prices goes by
+  await expect(said).toHaveText('Not the latest, from 19:30');
+  land();
+  await expect(line).toContainText('Live, updated 19:31');
+  await expect(said).toHaveCount(0);
+  await expect(page).toHaveTitle(/^SPY [\d,.]+ · /);
 });
 
 test('the chart that is left is not asked for once more, also when it did not load', async ({ page }) => {
@@ -65,6 +132,7 @@ test('Back and Forward between charts of another symbol and interval ask for one
   await shown(page);
   const asked = listen(page);
   for (const [way, symbol, interval] of [['goBack', 'SPY', '1d'], ['goForward', 'NVDA', '1w']] as const) {
+    await aMinute(page);
     asked.length = 0;
     await page[way]();
     await expect(page).toHaveTitle(new RegExp(`^${symbol} [\\d,.]+ · `));
@@ -209,7 +277,7 @@ test('an answer that comes after a click elsewhere opens no list, and opens no c
   await box(page).fill('tesla');
   await started;
   await box(page).press('Enter');
-  await page.locator('main canvas').click({ position: { x: 400, y: 300 } });
+  await page.locator('main canvas[role="img"]').click({ position: { x: 400, y: 300 } });
   const landed = page.waitForResponse('**/api/search?*');
   go();
   await (await landed).finished();
@@ -235,7 +303,7 @@ test('a new search does not begin with what the one before it found', async ({ p
 test('Ctrl Z leaves the drawings of a symbol that is not on screen', async ({ page }) => {
   await open(page, '/markets/chart/AAPL');
   await page.getByTitle(/^Horizontal line/).click();
-  await page.locator('main canvas').click({ position: { x: 400, y: 200 } });
+  await page.locator('main canvas[role="img"]').click({ position: { x: 400, y: 200 } });
   await panel(page, 'KO').click();
   await expect(page).toHaveTitle(/^KO [\d,.]+ · /);
   await page.keyboard.press('Control+z');
@@ -250,7 +318,7 @@ test('Ctrl Z leaves the drawings of a symbol that is not on screen', async ({ pa
 
 test('Ctrl Z takes back nothing that was drawn on an earlier visit', async ({ page }) => {
   await open(page, '/markets/chart/AAPL');
-  for (const y of [200, 260]) { await page.getByTitle(/^Horizontal line/).click(); await page.locator('main canvas').click({ position: { x: 400, y } }); }
+  for (const y of [200, 260]) { await page.getByTitle(/^Horizontal line/).click(); await page.locator('main canvas[role="img"]').click({ position: { x: 400, y } }); }
   expect(await drawings(page, 'AAPL')).toBe(2);
   const link = (name: string) => page.getByRole('navigation', { name: 'Main', exact: true }).filter({ visible: true }).getByRole('link', { name, exact: true });
   await link('Holdings').click();
@@ -260,7 +328,7 @@ test('Ctrl Z takes back nothing that was drawn on an earlier visit', async ({ pa
   await page.keyboard.press('Control+z');
   expect(await drawings(page, 'AAPL')).toBe(2);
   await page.getByTitle(/^Horizontal line/).click();
-  await page.locator('main canvas').click({ position: { x: 400, y: 320 } });
+  await page.locator('main canvas[role="img"]').click({ position: { x: 400, y: 320 } });
   expect(await drawings(page, 'AAPL')).toBe(3);
   await page.keyboard.press('Control+z');
   expect(await drawings(page, 'AAPL'), 'what was drawn on this one').toBe(2);
@@ -289,11 +357,38 @@ test('the chart page says that its holdings are those of every portfolio', async
 });
 
 // ----- the page itself -----
-const CHART = '/markets/chart/AAPL?i=1d', canvas = (page: Page) => page.locator('main canvas'), press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).first().click();
+const CHART = '/markets/chart/AAPL?i=1d', canvas = (page: Page) => page.locator('main canvas[role="img"]'), press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).first().click();
 const saved = <T>(page: Page, key: string) => page.evaluate(key => JSON.parse(localStorage.getItem('vc.' + key) ?? 'null') as T, key);
 const line = async (page: Page, y: number) => { await page.getByTitle(/^Horizontal line/).click(); await canvas(page).click({ position: { x: 400, y } }); };
 
 for (const path of [CHART, '/markets/chart/GC=F?i=1w']) test.describe(path, () => { test.describe.configure({ timeout: 180_000 }); sound([path]); });      // of a share that is held, and of what is not
+
+test('the crosshair lies over the chart where the pointer is, takes nothing from it, and the chart under it is not painted for that', async ({ page }) => {
+  await page.addInitScript(() => {
+    const { fillText } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.fillText = function (...args) { if (this.canvas.role === 'img') window.dispatchEvent(new Event('test-painted')); return fillText.apply(this, args); };
+  });
+  await open(page, CHART);
+  await expect(page.locator('[data-fig="F365"]')).toContainText('bars from');
+  const at = (await canvas(page).boundingBox())!, parts = page.locator('main section > div:not([class]) > canvas');
+  await expect(parts.first()).toBeHidden();
+  await page.evaluate(() => { const w = window as unknown as { painted: number }; w.painted = 0; addEventListener('test-painted', () => { w.painted++; }); });
+  const paints: number[] = [];
+  for (const [x, y] of [[300, 120], [420, 200], [540, 260.5]]) {
+    const before = await page.evaluate(() => (window as unknown as { painted: number }).painted);
+    await page.mouse.move(at.x + x, at.y + y);
+    await expect(parts.first()).toBeVisible();
+    await expect.poll(async () => Math.abs((await parts.nth(1).boundingBox())!.y - at.y - y), 'the line across').toBeLessThanOrEqual(1);
+    const [down, , price, day] = await parts.evaluateAll(all => all.map(el => el.getBoundingClientRect().toJSON() as DOMRect));
+    expect(Math.abs(down.x - at.x - x), 'the line down is on the bar').toBeLessThanOrEqual(5);
+    expect([Math.abs(price.x + 74 - at.x - at.width) < 2, Math.abs(price.y + 9 - at.y - y) < 2, Math.abs(day.x + day.width / 2 - down.x) < 3, Math.abs(day.bottom - at.y - at.height) < 3], 'the price and the day on their axes').toEqual([true, true, true, true]);
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.getAttribute('role'), [at.x + x, at.y + y])).toBe('img');
+    paints.push(await page.evaluate(() => (window as unknown as { painted: number }).painted) - before);
+  }
+  expect(Math.min(...paints), 'a live price may come between two moves').toBe(0);
+  await page.mouse.move(at.x + 300, at.y - 20);
+  await expect(parts.first()).toBeHidden();
+});
 
 /** What opens on the page, and on which width it is there. */
 const FORMS: [what: string, steps: ((page: Page) => Promise<unknown>)[], phone?: boolean][] = [
@@ -504,7 +599,7 @@ test('the side panel has a chart and a page for every holding, what is held behi
 
 for (const [when, answer, says, gone] of [['there are none', { positions: [], warnings: [], latest_trade: '', generated: '2026-05-20' }, '', true], ['they cannot be read', { error: 'no answer' }, 'Your holdings could not be read.', false]] as const)
   test(`beside the chart, when ${when}, the holdings say so or take no room`, async ({ page }) => {
-    await page.route('**/api/holdings', route => route.fulfill({ json: answer }));
+    await page.route('**/api/holdings*', route => route.fulfill({ json: answer }));
     await open(page, '/markets/chart/SPY');
     const aside = page.locator('aside');
     await expect(aside.getByRole('link', { name: /^SPY / })).toBeVisible();

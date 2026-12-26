@@ -1,7 +1,7 @@
 // The right-hand side of the navbar: which portfolio, how fresh the figures are, and how the owner likes the app shown.
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { Currency } from '../data/api';
-import { signOut, useAnswer } from '../data/client';
+import { SLOW, signOut, turn, useAnswer } from '../data/client';
 import type { Portfolio } from '../data/scope';
 import { inWords, told } from '../figures/format';
 import { ICON, ON, Seg, BTN } from '../ds/Button';
@@ -23,7 +23,7 @@ export function Picker({ p, lines, ended }: { p: string; lines: Portfolio['portf
   if ((lines.length || ended && known.length) && lines !== known) setKnown(lines);
   const all: { id: string; holdings?: number }[] = known.length ? known : [{ id: TOTAL }];
   return <>
-    <Menu title="Portfolio and currency" label={<span className="flex min-w-0 max-w-[170px] gap-1"><span className="truncate">{p}</span><span className="flex-none">· {base}</span></span>}>{close => <>
+    <Menu title="Portfolio and currency" opens={() => turn({ base: base === 'THB' ? 'USD' : 'THB' }, true)} label={<span className="flex min-w-0 max-w-[170px] gap-1"><span className="truncate">{p}</span><span className="flex-none">· {base}</span></span>}>{close => <>
       <Setting name="Portfolio" note="Cash belongs to the Total only.">
         <div role="group" aria-label="Portfolio" className="grid gap-0.5">
           {all.map(({ id, holdings }) => <button key={id} aria-pressed={id === p} onClick={() => { pickPortfolio(id); close(); }}
@@ -63,14 +63,14 @@ export type Fresh = { D?: Portfolio; error: string; ended: boolean; at: number; 
 
 export function Freshness({ D, error, at, saved, syncing, sync }: Fresh) {
   const sheet = D?.sheet, old = D ? [...D.unpriced.map(u => u.ticker), ...D.holdings.filter(r => r.price_old).map(r => r.ticker)] : [], late = !!error || sheet?.ok === false || old.length > 0;
-  const text = !sheet ? (error ? 'No figures' : 'Loading') : sheet.ok === false ? `Sheet not reachable · to ${day(sheet.latest_trade)}` : `Sheet to ${day(sheet.latest_trade)} · ${sheet.at ? ago(sheet.at) : `read ${day(sheet.read_on)}`}`;
-  const why = [saved && `as of ${moment(at)}`, error && 'the last update failed', old.length > 0 && 'a price is old or missing'].filter(Boolean).join(', ');      // what the colour of the dot says, in words
+  const text = !sheet ? (error && error !== SLOW ? 'No figures' : 'Loading') : sheet.ok === false ? `Sheet not reachable · to ${day(sheet.latest_trade)}` : `Sheet to ${day(sheet.latest_trade)} · ${sheet.at ? ago(sheet.at) : `read ${day(sheet.read_on)}`}`;
+  const why = [saved && `as of ${moment(at)}`, error && (error === SLOW ? 'newer figures are on their way' : 'the last update failed'), old.length > 0 && 'a price is old or missing'].filter(Boolean).join(', ');      // what the colour of the dot says, in words
   // The dot is a new one each time figures come, so it fades in once.
   return <div className="flex flex-none items-center">
     <Menu plain wide title="Where the figures come from" name={[text, why].filter(Boolean).join(' · ')} label={<><i key={at} className={cx('flex-none transition-opacity duration-(--time-move) starting:opacity-0', late ? 'h-2.5 w-2.5 rotate-45 rounded-[2px] bg-due' : 'h-2 w-2 rounded-full bg-dim')} /><span className="whitespace-nowrap text-[12.5px] max-[1359.98px]:hidden">{text}</span></>}>
       <div className="text-[13px] font-semibold text-ink">Where the figures come from</div>
       {(error || sheet?.ok === false || old.length > 0) && <div className="grid gap-1.5 rounded-xl border border-due/40 bg-due/10 px-3 py-2 text-[12.5px] leading-snug text-ink">
-        {error && <div>Update failed: {told(error)}</div>}
+        {error && <div>{error !== SLOW && 'Update failed: '}{told(error)}</div>}
         {sheet?.ok === false && <div>The Sheet could not be read ({told(sheet.error ?? '')}), so this is the last copy that was read.</div>}
         {old.length > 0 && <div>No price of the last few days for {[...new Set(old)].join(', ')}.</div>}</div>}
       {sheet && <Sources />}
@@ -99,6 +99,7 @@ function Sources() {
 /** `review`: the year there is to look back on. */
 export function AccountSettings({ list, review }: { list: () => void; review?: string }) {
   const [basis, setBasis] = useBasis(), [keys, setKeys] = useKeys(), account = useAccount();
+  useEffect(() => turn({ basis: basis === 'fifo' ? 'average' : 'fifo' }, true), []);      // eslint-disable-line react-hooks/exhaustive-deps -- once, when it opens
   return <>
     {review && <Link to={yearPath(review)} className={cx(BTN, 'max-md:min-h-11 max-md:content-center')}>Year in review {review}</Link>}
     <Setting name="Cost basis" note="Which purchase a sale is matched against. The total gain is the same either way.">

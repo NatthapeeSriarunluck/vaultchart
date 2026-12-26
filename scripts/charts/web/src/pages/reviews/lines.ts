@@ -23,6 +23,6 @@ export function grouped(M: MemosAnswer): [name: string, of: Holding[]][] {
   return ORDER.map((name): [string, Holding[]] => [name, all.filter(h => groupOf(h) === name)]).filter(([, of]) => of.length > 0);
 }
 /** Its tickers as they are said. A share and the receipt on it stand under one memo. */
-export const called = (h: Holding) => (h.tickers.length ? h.tickers : [h.id]).map(shortName).join(' and ');
+export const called = (h: Pick<Holding, 'id' | 'tickers'>) => (h.tickers.length ? h.tickers : [h.id]).map(shortName).join(' and ');
 /** The name of the company, when it says more than the ticker does. */
-export const company = (h: Holding) => h.name && h.name !== behind(h.id) ? h.name : '';
+export const company = (h: Pick<Holding, 'id' | 'name'>) => h.name && h.name !== behind(h.id) ? h.name : '';

@@ -1,7 +1,8 @@
 // What to buy and sell to get to the targets, for each company and, where it is held in two ways or as a Thai receipt, for each of them; what that costs, and the cash that is left.
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Link } from '../../app/place';
 import { holdingPath } from '../../app/routes';
+import { useHidden } from '../../app/settings';
 import type { Figure as Value, PlanListing, PlanRow, RebalanceAnswer } from '../../data/api';
 import { shortName } from '../../data/names';
 import { useScope } from '../../data/scope';
@@ -15,15 +16,17 @@ import { Failed, Late } from '../late';
 import { counts, heldAsNamed, idle, listingOf, trades } from './rebalance.logic';
 
 export function Result({ d, error, at, busy }: { d?: RebalanceAnswer; error: string; at: number; busy: boolean }) {
+  const [hidden] = useHidden();
   return <Section title="What to buy and sell" note={d && 'This is arithmetic on the targets you set, not advice. It takes the latest prices and leaves out fees.'}>
     <div aria-busy={busy && !error}>
       {d && error && <div className="mb-4"><Late error={error} at={at} /></div>}
-      {!d ? error ? <Failed error={error} /> : <Skeleton className="h-72" /> : !d.complete ? <p role="status" className="m-0 text-body text-text">No trades yet. {d.buy.withheld}{d.rows.some(r => !r.typed) && ' That leaves nothing for the others.'}</p> : <Plan d={d} />}
+      {!d ? error ? <Failed error={error} /> : <Skeleton className="h-72" /> : !d.complete ? <p role="status" className="m-0 text-body text-text">No trades yet. {d.buy.withheld}{d.rows.some(r => !r.typed) && ' That leaves nothing for the others.'}</p> : <Plan d={d} hidden={hidden} />}
     </div>
   </Section>;
 }
 
-function Plan({ d }: { d: RebalanceAnswer }) {
+/** It is drawn again only for another answer, or when amounts are hidden or shown (`hidden`). */
+const Plan = memo(function Plan({ d }: { d: RebalanceAnswer; hidden: boolean }) {
   const todo = trades(d), net = d.net.value ?? 0;
   if (!todo.length) return <p role="status" className="m-0 text-body text-text">{idle(d)}</p>;
   return <>
@@ -37,7 +40,7 @@ function Plan({ d }: { d: RebalanceAnswer }) {
       <tbody>{todo.map(r => <Company key={r.id} r={r} />)}</tbody>
     </table>
   </>;
-}
+});
 
 const HEAD = 'py-1.5 pl-4 text-right font-medium', LINE = 'cursor-pointer border-b border-line hover:bg-raised', CELL = 'h-10 whitespace-nowrap pl-4 text-right max-md:h-11';
 /** One line, and under it a line for each way in which it is held, when that is not simply under its own name. */

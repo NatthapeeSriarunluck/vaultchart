@@ -2,6 +2,7 @@
 // value as it came, and what it is a figure of. The value is never worked out here.
 import { useScope } from '../data/scope';
 import type { Currency, Figure } from '../data/api';
+import { SOON } from '../data/saved';
 import { cx, tone } from '../ds/cx';
 import { DOTS, TONED, write, type Style } from './format';
 
@@ -31,6 +32,7 @@ export function Fig({ id, v, as, toned = TONED.has(as), small, worded, className
   const { base } = useScope();
   if (!v) return null;
   const why = v.withheld ?? v.missing, text = say(v, as, base);
+  if (why === SOON) return <span data-soon={id} title={SOON} className={cx('vc-soon', className)}>—</span>;      // a place and no figure, so without the marks of one
   return <span {...marks(id, v, as, at)} title={worded ? undefined : why} className={cx(v.value == null ? cx(!worded && 'cursor-help', 'text-dim') : v.estimate ? 'vc-est' : toned && text !== DOTS && tone(v.value), className)}>{small ? smaller(text) : text}</span>;
 }
 /** A price, or a charge in that currency, with the currency it is in. */

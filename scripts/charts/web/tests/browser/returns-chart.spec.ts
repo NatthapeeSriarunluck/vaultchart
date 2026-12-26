@@ -36,10 +36,12 @@ test.describe('the chart', () => {
   });
 
   test('keeps its name, its numbers and its heading until another one has its own', async ({ page }) => {
-    await open(page, '/performance');
-    const before = await chart(page).innerText(), canvas = chart(page).locator('canvas');
+    const { go, started } = await hold(page, '/api/series', q => q.get('kind') === 'gain'), canvas = chart(page).locator('canvas');      // held from the start, as it is also fetched ahead
+    await page.goto(MAIN + '/performance');
+    await expect(canvas).toBeVisible();
+    await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
+    const before = await chart(page).innerText();
     expect(before).toContain('Simple return, all time');
-    const { go, started } = await hold(page, '/api/series', q => q.get('kind') === 'gain');
     await take(page, ['choose', 'Chart', 'Gain']);
     await started;
     await expect(chart(page).locator('[aria-busy="true"]').first()).toBeAttached();
@@ -313,4 +315,17 @@ test('the bars are named after their length, and the grid is always by month', a
   }
   await open(page, '/performance?cols=returns&by=years');
   await expect(page.getByRole('heading', { name: 'Month by month', exact: true })).toBeVisible();
+});
+
+test('the other charts and the other methods are asked for ahead, for the period on screen, so that choosing one asks for nothing it waits for', async ({ page }) => {
+  await open(page, '/performance');
+  await page.waitForLoadState('networkidle');
+  await page.route(url => url.pathname === '/api/series', () => {});      // from here on nothing is answered: there is only what came ahead
+  for (const name of ['Time-weighted', 'Gain', 'Below the high']) {
+    await page.getByRole('button', { name, exact: true }).first().click();
+    await expect(chart(page).locator('[data-fig]').first()).toHaveAttribute('data-period', 'ALL');
+    await expect(chart(page).getByRole('heading').locator('..')).toContainText(name);
+    await expect(chart(page).locator('canvas').first()).toBeVisible();
+    await expect(chart(page).getByText('Loading the chart…')).toHaveCount(0);
+  }
 });

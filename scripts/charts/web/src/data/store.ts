@@ -14,6 +14,8 @@ export const store = {
     watching.forEach(tell => tell());
   },
 };
+// The app does not load itself again while something would be lost by it (app/newer.ts).
+globalThis.addEventListener?.('vc-leave', e => { if (held.size) e.preventDefault(); });
 // The browser says `storage` when another window of the app changed something. This one then follows.
 const watch = (tell: () => void) => { watching.add(tell); window.addEventListener('storage', tell); return () => { watching.delete(tell); window.removeEventListener('storage', tell); }; };
 /** A choice that is remembered in this browser, the same everywhere it is used. A saved value that is no longer offered falls back. */

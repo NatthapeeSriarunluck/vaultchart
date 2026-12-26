@@ -12,6 +12,7 @@ class Canvas {
   fire(type: string, x = 0, y = 0) { for (const [t, fn] of this.listeners) if (t === type) fn({ button: 0, pointerId: 1, clientX: x, clientY: y, preventDefault() {} }); }
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   setPointerCapture() {}
+  after() {}
   toBlob(done: (blob: Blob) => void) { done(new Blob()); }
   getContext() {
     const line = () => { this.marks.push(String(pen.strokeStyle)); }, area = () => { this.marks.push(String(pen.fillStyle)); };
@@ -29,14 +30,14 @@ const wavy: Bar[] = Array.from({ length: 300 }, (_, i) => {
   return { t: START + i * DAY, o, h: Math.max(o, c) + 1, l: Math.min(o, c) - 1, c, v: 1000 + 300 * (i % 5) };
 });
 
-let kept: Map<string, string>, frames: (() => void)[], bars: Bar[], asked: string[];
+let kept: Map<string, string>, frames: (() => void)[], bars: Bar[], asked: string[], over: Canvas[];      // over: the canvases of the crosshair
 beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-  kept = new Map(); frames = []; bars = wavy; asked = [];
+  kept = new Map(); frames = []; bars = wavy; asked = []; over = [];
   const deaf = { addEventListener() {}, removeEventListener() {} }, answers: Record<string, unknown> = { '/api/ext': {}, '/api/quotes': {}, '/api/levels': { levels: [] }, '/api/trades': [], '/api/holdings': { positions: [], warnings: [] } };
   vi.stubGlobal('window', { ...deaf, devicePixelRatio: 1 });
-  vi.stubGlobal('document', { ...deaf, hidden: false, title: '', documentElement: { dataset: {} }, querySelector: () => null });
+  vi.stubGlobal('document', { ...deaf, hidden: false, title: '', documentElement: { dataset: {} }, querySelector: () => null, createElement: (tag: string) => tag === 'canvas' ? new Canvas() : { style: {}, children: over, append: (c: Canvas) => over.push(c), remove: () => { over = []; } } });
   vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); } });
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => frames.push(fn));
@@ -337,11 +338,10 @@ test('the last price has its line and its place on the axis, and the crosshair s
   const { E, canvas, painted } = await started();
   painted();
   expect(canvas.texts).toContain('399.00');
-  const last = [...canvas.texts], x = 900 - 74 - (E.state.right - 280) * E.state.barW - E.state.barW / 2;
+  const x = 900 - 74 - (E.state.right - 280) * E.state.barW - E.state.barW / 2;
   canvas.fire('pointermove', x, 300);
   painted();
-  const said = canvas.texts.filter(text => !last.includes(text));
-  expect(said).toEqual([expect.stringMatching(/^\d{3}\.\d\d$/), '8 Oct 2025']);      // day 281 of the year
+  expect(over.flatMap(c => c.texts)).toEqual([expect.stringMatching(/^\d{3}\.\d\d$/), '8 Oct 2025']);      // day 281 of the year
   expect(E.legend()!.ohlc[3]).toEqual(['C', '380.00']);
 });
 

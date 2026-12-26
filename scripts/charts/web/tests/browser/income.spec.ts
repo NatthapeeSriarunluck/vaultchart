@@ -278,3 +278,14 @@ for (const look of ['dark', 'light'] as const) test(`with a short history and on
   await open(page, '/performance/income?p=ETFs %26 funds', SHORT);
   await expect(main(page)).toContainText('No income in ETFs & funds');
 });
+
+test('on a phone all holdings come to stand in every table, those in view first', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await given(page, income => ({ ...income, rows: Array.from({ length: 60 }, (_, i) => ({ ...income.rows[i % income.rows.length], ticker: `MADE${i}` })) }));
+  await open(page, '/performance');
+  await page.evaluate(() => { const seen: number[] = Object.assign(window, { seen: [] }).seen; new MutationObserver(() => { const there = document.querySelectorAll('main tr[data-key^="MADE"]').length; if (there) seen.push(there); }).observe(document.body, { childList: true, subtree: true }); });
+  await page.getByRole('navigation').getByRole('link', { name: 'Income' }).click();
+  await expect(main(page).locator('tr[data-key^="MADE"]')).toHaveCount(180);
+  await expect(main(page).locator('tbody tr[aria-hidden]')).toHaveCount(0);
+  expect(Math.min(...await page.evaluate(() => (window as unknown as { seen: number[] }).seen)), 'the short list of payers and a few of the others').toBeLessThan(90);
+});

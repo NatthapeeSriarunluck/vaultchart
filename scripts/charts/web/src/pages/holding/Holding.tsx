@@ -4,7 +4,10 @@ import { Link } from '../../app/place';
 import { SYMBOL, TOTAL, chartPath } from '../../app/routes';
 import type { HoldingAnswer } from '../../data/api';
 import { prepare, retry, useAnswer } from '../../data/client';
+import { saveCopy } from '../../data/keep';
+import { readCopy } from '../../data/saved';
 import { ScopeContext, useScope } from '../../data/scope';
+import { Old } from '../../ds/Old';
 import { Skeleton, StillReading } from '../../ds/Skeleton';
 import { told } from '../../figures/format';
 import { BTN } from '../../ds/Button';
@@ -12,7 +15,7 @@ import { cx } from '../../ds/cx';
 import { Late } from '../late';
 import type { PageProps } from '../parts';
 import { Against } from './Against';
-import { FullPage, Opened } from './Block';
+import { FullPage, Opened, useFull } from './Block';
 import { Breakers } from './Breakers';
 import { useCase, type Case } from './case';
 import { Company } from './Company';
@@ -29,28 +32,30 @@ export type PartProps = { a: HoldingAnswer; on: Case };
 
 /** `full`: as a page of its own, in two columns; otherwise in the panel. */
 export function Holding({ ticker, full = false }: { ticker: string; full?: boolean }) {
-  const { base, basis } = useScope(), { data, error, at, gone } = useAnswer('/api/holding', { base, basis, ticker }), a = data?.ticker === ticker ? data : undefined;
+  const { base, basis } = useScope(), { data, error, at, gone, saved } = useAnswer('/api/holding', { base, basis, ticker }), a = data?.ticker === ticker ? data : undefined;
   // The figures keep the currency they came in until the next ones are here, and they are always those of the Total.
   const scope = useMemo(() => ({ base: a?.base ?? base, basis: a?.basis ?? basis, p: TOTAL }), [a?.base, a?.basis, base, basis]);
   const [titles, setTitles] = useState<readonly string[]>([]), opened = useMemo(() => ({ titles, turn: (title: string) => setTitles(titles.includes(title) ? titles.filter(t => t !== title) : [...titles, title]) }), [titles]);
   useEffect(() => { prepare('/api/memos', {}); }, []);      // with the holding, and not after it: the verdict is at the top
   if (gone) return <NeverHeld ticker={ticker} full={full} />;
   return <ScopeContext value={scope}><FullPage value={full}><Opened value={opened}>
-    {a ? <Parts a={a} late={error ? { error, at } : undefined} /> : error ? <div role="alert" className="grid justify-items-start gap-4 px-6 py-10 text-body text-text">{told(error)}<button className={BTN} onClick={retry}>Retry</button></div> : <Waiting full={full} />}
+    {a ? <Parts a={a} late={error ? { error, at } : undefined} from={saved ? at : 0} /> : error ? <div role="alert" className="grid justify-items-start gap-4 px-6 py-10 text-body text-text">{told(error)}<button className={BTN} onClick={retry}>Retry</button></div> : <Waiting full={full} />}
   </Opened></FullPage></ScopeContext>;
 }
 
-/** `late`: since when its figures could not be read again. What the rule says is asked for on its own; one bar speaks for both. */
-function Parts({ a, late }: { a: HoldingAnswer; late?: { error: string; at: number } }) {
+/** `late`: since when its figures could not be read again. What the rule says is asked for on its own; one bar speaks for both. `from`: when its figures came, if that was in an earlier visit. */
+function Parts({ a, late, from }: { a: HoldingAnswer; late?: { error: string; at: number }; from: number }) {
   const { on, late: rules } = useCase(a), old = late ?? rules, parts = { a, on }, rule = <><Memo {...parts} /><Breakers {...parts} /></>;
   const own = <><Against {...parts} /><Position {...parts} /></>, rest = <><FairValue {...parts} /><Price {...parts} /><Lots {...parts} /><Trades {...parts} /><Company {...parts} /></>;
-  return <Columns head={<>{old && <div className="pt-4"><Late error={old.error} at={Math.min(old.at, rules?.at ?? old.at)} /></div>}<Header {...parts} /></>} left={rule} right={<>{own}{rest}</>} held={on.is === 'waiting'} />;
+  return <Columns ticker={a.ticker} from={from} late={!!late} head={<>{old && <div className="pt-4"><Late error={old.error} at={Math.min(old.at, rules?.at ?? old.at)} /></div>}<Header {...parts} /></>} left={rule} right={<>{own}{rest}</>} held={on.is === 'waiting'} />;
 }
 
+type Room = { wide: number; head: number; rule: number };
 /** On the page, the rule stays in view beside the rest. One that is taller than the window goes up with the page until its end shows, and stays there.
- *  `held`: how much room the rule takes is not known yet, so what would stand under it is kept back, or it would jump. */
-function Columns({ head, left, right, held }: { head: ReactNode; left: ReactNode; right: ReactNode; held: boolean }) {
-  const rule = useRef<HTMLDivElement>(null);
+ *  `held`: what the rule says is not here yet. It then has the room it took the last time, of which only the height is kept, so what stands under it can be read already and does not move.
+ *  Without that, or in a window of another width, what would stand under it is kept back, or it would jump. */
+function Columns({ ticker, from, late, head, left, right, held }: { ticker: string; from: number; late: boolean; head: ReactNode; left: ReactNode; right: ReactNode; held: boolean }) {
+  const full = useFull(), name = `/own/room.${ticker}.${full}`, all = useRef<HTMLDivElement>(null), top = useRef<HTMLDivElement>(null), rule = useRef<HTMLDivElement>(null), [room, setRoom] = useState<Room>();
   useLayoutEffect(() => {
     const box = rule.current;
     if (!box) return;
@@ -58,11 +63,22 @@ function Columns({ head, left, right, held }: { head: ReactNode; left: ReactNode
     watch.observe(box);
     return () => watch.disconnect();
   }, []);
-  return <FullPage.Consumer>{full => full
-    ? <div className="mx-auto max-w-[1200px]">{head}<div className="mt-2 grid gap-x-12 min-[1000px]:grid-cols-[400px_minmax(0,1fr)]">
-        <div ref={rule} className="min-w-0 min-[1000px]:sticky min-[1000px]:top-[min(80px,100dvh-16px-var(--tall,0px))] min-[1000px]:self-start">{left}</div>
-        <div className={cx('min-w-0 max-[999.98px]:border-t max-[999.98px]:border-line', held && 'max-[999.98px]:hidden')}>{right}</div>{held && <Skeleton className="h-80 min-[1000px]:hidden" />}</div></div>
-    : <div className="px-6 pb-10 max-md:px-4">{head}{left}{held && <Skeleton className="h-80" />}<div className={cx(held && 'hidden')}>{right}</div></div>}</FullPage.Consumer>;
+  useLayoutEffect(() => {      // before it is painted
+    const last = held ? readCopy(name)?.data as Room | undefined : undefined;
+    setRoom(last?.wide === all.current!.offsetWidth ? last : undefined);
+  }, [held, name]);
+  useEffect(() => {
+    if (held || late) return;
+    const timer = setTimeout(() => { if (all.current) saveCopy(name, JSON.stringify({ wide: all.current.offsetWidth, head: top.current!.offsetHeight, rule: rule.current!.offsetHeight } satisfies Room), Date.now()); }, 500);      // by then its plots stand
+    return () => clearTimeout(timer);
+  }, [held, late, name, from]);
+  const kept = held ? room : undefined, back = held && !room, as = (height?: number) => height === undefined ? undefined : { height, overflow: 'hidden' };
+  return <Old at={from} late={late} inside className={full ? 'mx-auto max-w-[1200px]' : 'mx-6 pb-10 max-md:mx-4'}><div ref={all}>
+    <div ref={top} style={as(kept?.head)}>{head}</div>
+    <div className={cx(full && 'mt-2 grid gap-x-12 min-[1000px]:grid-cols-[400px_minmax(0,1fr)]')}>
+      <div ref={rule} style={as(kept?.rule)} className={cx('min-w-0', full && 'min-[1000px]:sticky min-[1000px]:top-[min(80px,100dvh-16px-var(--tall,0px))] min-[1000px]:self-start')}>{left}</div>
+      {back && <Skeleton className={cx('h-80', full && 'min-[1000px]:hidden')} />}
+      <div className={cx('min-w-0', full && 'max-[999.98px]:border-t max-[999.98px]:border-line', back && (full ? 'max-[999.98px]:hidden' : 'hidden'))}>{right}</div></div></div></Old>;
 }
 
 /** The page of a holding is opened only from outside, or on request. */

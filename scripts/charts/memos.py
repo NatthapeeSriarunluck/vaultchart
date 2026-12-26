@@ -6,6 +6,7 @@ here. A share price can open a purchase; it never causes a sale, an exit or a re
 """
 import re
 from collections import defaultdict
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
@@ -468,7 +469,10 @@ def found(desk):
         written = repr(source)                                      # and not the source itself: to Python 0 and False are equal, and one of them is a mistake
         if kept is None or kept[0] != written:
             desk.kept["memos"] = kept = (written, Found(desk, source))
-    return kept[1]
+            kept[1].desk = kept[1].v = None                         # the copy below has them: see Desk.view()
+    join = copy(kept[1])
+    join.desk, join.v = desk, desk.view("THB", "average")
+    return join
 
 
 def answer(route, desk, error=""):

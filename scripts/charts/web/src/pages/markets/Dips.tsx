@@ -20,13 +20,13 @@ import type { Row } from './quotes';
 const PERIODS = [['1D', '1 day'], ['1W', '1 week'], ['1M', '1 month'], ['3M', '3 months'], ['6M', '6 months'], ['1Y', '1 year']] as const;
 type Period = typeof PERIODS[number][0];
 type Bar = { symbol: string; v: number };
-/** Picks the company that stands beside the list. */
-type Choosing = { chosen: string; onChoose: (symbol: string) => void };
+/** Picks the company that stands beside the list. `near`: the mouse or the arrow keys are at one, or at none any more. */
+type Choosing = { chosen: string; onChoose: (symbol: string) => void; near: (symbol?: string) => void };
 const BOX = 'h-72 max-md:h-60', FOOT = 40, SLOT = 46, PAGE = 12;      // px for the names under the bars, and the least width that a bar and its name take: room for five letters
 
 /** `waiting`: the first quotes of the list are on their way. */
 export function Dips({ rows, waiting, ...choosing }: { rows: Row[]; waiting: boolean } & Choosing) {
-  const [period, setPeriod] = useChoice<Period>('r'), [table, setTable] = useState(false), [pointed, point] = useState<string>(), name = PERIODS.find(([id]) => id === period)![1];
+  const [period, setPeriod] = useChoice<Period>('r'), [table, setTable] = useState(false), [pointed, setPointed] = useState<string>(), point = (symbol?: string) => { setPointed(symbol); choosing.near(symbol); }, name = PERIODS.find(([id]) => id === period)![1];
   const bars = arrange(rows.flatMap(({ symbol, q }): Bar[] => { const v = q?.changes[period]; return v == null ? [] : [{ symbol, v }]; }), b => b.v, -1), young = rows.filter(r => r.q && r.q.changes[period] == null);
   const on = bars.find(b => b.symbol === pointed) ?? bars.find(b => b.symbol === choosing.chosen);
   const moved = ({ symbol, q }: Row) => ({ value: q?.changes[period] ?? null, missing: q ? `There is no price of ${shortName(symbol)} from ${name} ago.` : 'No price was found.' });

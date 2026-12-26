@@ -23,7 +23,7 @@ const KINDS: Record<Dated['kind'], [name: string, shape: ReactNode]> = {
 // Narrow beside an open panel, and in shares of the table where there is room.
 const COLS = [['Day', 'w-29 @min-[960px]:w-[12%]'], ['What', 'w-25 @min-[960px]:w-[12%]'], ['Company', 'w-21 @min-[960px]:w-[11%]'], ['', ''], ['Estimate', 'w-34 @min-[960px]:w-[19%] text-right'], ['In', 'w-19 @min-[960px]:w-[9%] text-right']];
 const USD = priced('USD');
-const weekday = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
+const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'UTC' }), weekday = (iso: string) => WEEKDAY.format(new Date(iso + 'T00:00:00Z'));
 
 export const Calendar = ({ D }: PageProps) => <div className={cx(PAGE, 'gap-4')}>
   <Reviewed waiting={<div className="grid gap-3"><Skeleton className="h-5 w-72" />{Array.from({ length: 10 }, (_, i) => <Skeleton key={i} className="h-10 max-md:h-20" />)}</div>}>{R => <Dates R={R} earnings={D.earnings.length > 0} />}</Reviewed>

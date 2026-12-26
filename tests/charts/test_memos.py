@@ -674,7 +674,7 @@ def test_both_answers_are_kept_until_the_memo_file_changes(server, monkeypatch):
     d, path = desk({"AAA": 10}), server.test_folder / "theses.json"
     joins, real = [], memos.Found
     monkeypatch.setattr(memos, "Found", lambda *args: joins.append(1) or real(*args))
-    monkeypatch.setattr(server, "desk", lambda: d)
+    monkeypatch.setattr(server, "desk", lambda **k: d)
     route = lambda path: server.portfolio_route(path, {})
     d.health["memos"] = server.memo_source(["AAA"])
     assert route("/api/attention")["state"] == "calm" and route("/api/memos")["memos"][0]["verdict"] == "hold"

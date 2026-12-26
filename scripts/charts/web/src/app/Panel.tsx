@@ -1,14 +1,13 @@
 // The panel with one holding, beside the page it was opened from (docs/vaultchart/spec.md, 6.2, 7.5 and 7.7). That page stays as it is and can be used;
 // from 1440 px it makes room, under that the panel lies over it, and on a phone the panel is all there is.
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type TouchEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type TouchEvent } from 'react';
 import { MOVE, moves } from '../ds/Motion';
+import { PHONE, usePhone } from '../ds/phone';
 import { shortName } from '../data/names';
 import { Link, uncover, visit } from './place';
 import { holdingPath } from './routes';
 import { busy, typing } from './shortcuts';
 
-const PHONE = matchMedia('(width < 720px)');
-const usePhone = () => useSyncExternalStore(tell => { PHONE.addEventListener('change', tell); return () => PHONE.removeEventListener('change', tell); }, () => PHONE.matches);
 const EDGE = 28, FAR = 64;      // px from the left edge where a swipe back begins, and how far it goes at least
 
 const BAR = 'flex h-8 items-center rounded-control px-2.5 text-[13px] font-medium text-text no-underline hover:bg-raised hover:text-ink max-md:h-11';

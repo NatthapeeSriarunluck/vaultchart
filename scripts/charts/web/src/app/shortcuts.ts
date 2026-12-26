@@ -5,11 +5,6 @@ import { choose, visit } from './place';
 import { SECTIONS, periodsAt, sectionOf, type Page } from './routes';
 import { turnAmounts } from './settings';
 
-/** Every key, for the list under "?". */
-export const KEYS: [keys: string, does: string][] = [
-  ['Ctrl K', 'Search holdings, symbols, pages and actions'], ...SECTIONS.map((s): [string, string] => [`G then ${s.key.slice(3)}`, s.name]), ['[  ]', 'Previous and next tab'], ['1 to 7', 'Period, in the order shown'],
-  ['J  K', 'Next and previous row of the main table, or the next holding while one is open'], ['Enter', 'Open the holding in that row'], ['Shift Enter', 'Open it as a page'], ['/', 'Search in the page\'s table'], ['.', 'Hide or show amounts'], ['?', 'This list'], ['Esc', 'Close what is open'],
-];
 const SOON = 1000;            // the second key after G comes within a second
 export const typing = (at: EventTarget | null) => at instanceof HTMLElement && (at.isContentEditable || at.matches('input, select, textarea'));
 export const busy = () => !!document.querySelector('dialog[open], [data-layer]');

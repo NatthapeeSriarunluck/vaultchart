@@ -1,29 +1,48 @@
 // The last good answers, kept in this browser so that the next visit shows figures at once (docs/vaultchart/spec.md, 7.6). Each has a key
-// of its own, `vc.cache.<version>.<portfolio>.<currency>.<cost basis>.<indexes>`, and holds the time it came and what the server said.
-// The same storage has the only copy of the owner's drawings, so the copies give way: they stay under MOST and always leave ROOM free.
-// client.ts reads and writes them; app/Controls.tsx and middleware.js see to it that none is left after signing out.
+// of its own, `vc.cache.<version>.<portfolio>.<currency>.<cost basis>.<indexes>`, or for the answer of one page
+// `vc.cache.<version>.<its address>`, and holds the time it came and what the server said.
+// client.ts reads them, keep.ts writes them; app/Controls.tsx and middleware.js see to it that none is left after signing out.
 
-const PREFIX = 'vc.cache.', MOST = 2_000_000, ROOM = 250_000;      // characters. Browsers allow about 5 million for a site, Safari half of that
-const SAID = ',"said":';
+import type { PortfolioAnswer } from './api';
+
+export const PREFIX = 'vc.cache.', SAID = ',"said":';
 export type Copy = { text: string; data: unknown; at: number };
+/** Why a figure is not in the copy of a page: it moves with prices (keep.ts). Until the new answer is here its place is kept, and no old value stands there. */
+export const SOON = 'It is being read.';
 
 /** Which build wrote a copy: the hash in the name of the entry file. It changes with every file of the app, so a copy is only ever read by the code that knows its shape. */
 const version = () => /-([\w-]+)\.js$/.exec(document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? '')?.[1] ?? 'dev';
-/** What the answer to a request is kept under; undefined for a request whose answer is not kept. */
-function keyOf(url: string) {
+/** The answers of single pages that are kept too, each without what moves with prices. No other leads to anything but a look back: not a plan, not Data health, the reviews, the memos or the journal. */
+export const keepsCopy = (url: string) => /^.api.(lots|trades|grid|series|holding|decisions|year)\b/.test(url);
+const WEEK = 7 * 86_400_000;      // an older answer of a single page is not worth showing, nor is one from a time that is still to come
+/** What the answer to a request is kept under; undefined for a request whose answer is not kept. `/own/`: what a page itself keeps of how it was laid out, never what a memo says. */
+export function keyOf(url: string) {
   const [route, query] = url.split('?'), q = new URLSearchParams(query), named = ['p', 'base', 'basis'].map(name => q.get(name));
-  const name = route === '/api/attention' ? 'attention' : route === '/api/portfolio' && !named.includes(null) ? [...named, q.get('bm') ?? 'usual'].join('.') : undefined;
+  const name = route === '/api/attention' ? 'attention' : route === '/api/portfolio' && !named.includes(null) ? [...named, q.get('bm') ?? 'usual'].join('.') : keepsCopy(url) || url.startsWith('/own/') ? url : undefined;
   return name && `${PREFIX}${version()}.${name}`;
 }
 /** Whether it is what was asked for. Figures of another portfolio, currency or cost basis must never stand under this name. */
 function fits(url: string, data: unknown) {
   if (!data || typeof data !== 'object') return false;
-  if (!url.startsWith('/api/portfolio?')) return true;
-  const q = new URLSearchParams(url.split('?')[1]), said = data as Record<string, unknown>;
-  return said.portfolio === q.get('p') && said.base === q.get('base') && said.basis === q.get('basis');
+  const said = data as Record<string, unknown>;
+  // Whatever was asked the answer must name as well, but for the indexes. The chart of a gain has no method.
+  return [...new URLSearchParams(url.split('?')[1])].every(([asked, value]) => asked === 'bm' || said[NAMED[asked] ?? asked] === value || asked === 'm' && said.method === null);
 }
+/** What an answer calls by another name than the request for it. */
+const NAMED: Record<string, string> = { p: 'portfolio', y: 'year', r: 'period', m: 'method' };
 const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
-const copies = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter(name => name.startsWith(PREFIX));
+export const copies = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter(name => name.startsWith(PREFIX));
+/** The answer of a single page, by its address (keyOf). */
+export const ofPage = (name: string) => name.includes('./');
+
+/** What the main answer of the Total names: the day of the first trade, what is held and what was sold; no amounts. It goes along with a request while that answer is a copy or
+ *  otherwise old, so that a server that has just started can read their prices while it reads the Sheet (`remembered` in __main__.py), and no figure is made from it.
+ *  Nothing when a name in it could not stand in a header, which would keep the request from leaving, or when it is longer than the server takes. */
+export function knownOf(data: unknown): string {
+  const a = (data ?? {}) as Partial<PortfolioAnswer>, names = (rows?: { ticker: string }[]) => Array.isArray(rows) ? rows.map(r => r?.ticker).filter(t => t && /^[A-Za-z0-9.=^-]{1,24}$/.test(t)).join() : '';
+  const text = [a.first_trade, names(a.holdings), names(a.closed)].join(';');
+  return a.portfolio === 'Total' && text.length <= 2000 && /^[\d-]{10};.*\w/.test(text) ? text : '';
+}
 
 /** The copy for a request. One that cannot be read, or is for something else, is taken away. */
 export function readCopy(url: string): Copy | undefined {
@@ -32,27 +51,9 @@ export function readCopy(url: string): Copy | undefined {
   try {
     const value = localStorage.getItem(name);
     if (value === null) return;
-    const copy = parsed(value) as { at?: unknown; said?: unknown } | undefined;
-    if (typeof copy?.at === 'number' && copy.at > 0 && fits(url, copy.said)) return { text: value.slice(value.indexOf(SAID) + SAID.length, -1), data: copy.said, at: copy.at };
+    const copy = parsed(value) as { at?: unknown; said?: unknown } | undefined, age = Date.now() - Number(copy?.at);
+    if (typeof copy?.at === 'number' && copy.at > 0 && (!ofPage(name) || age >= 0 && age < WEEK) && fits(url, copy.said)) return { text: value.slice(value.indexOf(SAID) + SAID.length, -1), data: copy.said, at: copy.at };
     localStorage.removeItem(name);
-  } catch { /* this browser keeps nothing */ }
-}
-
-/** Puts it there, if that still leaves room for a new drawing. */
-function put(name: string, value: string) {
-  const room = PREFIX + 'room';
-  try { localStorage.setItem(name, value); localStorage.setItem(room, ' '.repeat(ROOM)); return true; } catch { return false; } finally { localStorage.removeItem(room); }
-}
-/** Keeps an answer in place of the one before it. The oldest copies of others go when there is no room; when there is none without them either, this one is not kept. */
-export function saveCopy(url: string, text: string, at: number) {
-  const name = keyOf(url), value = `{"at":${at}${SAID}${text}}`;      // JSON like everything the app keeps, without writing the answer out anew
-  if (!name) return;
-  try {
-    if (value.length > MOST) return localStorage.removeItem(name);
-    const others = copies().filter(other => other !== name).map(name => { const value = localStorage.getItem(name)!; return { name, at: Number(/^{"at":(\d+),/.exec(value)?.[1] ?? 0), size: value.length }; }).sort((a, b) => b.at - a.at);
-    const drop = () => localStorage.removeItem(others.pop()!.name);
-    while (value.length + others.reduce((sum, o) => sum + o.size, 0) > MOST) drop();
-    while (!put(name, value)) { if (!others.length) return localStorage.removeItem(name); drop(); }
   } catch { /* this browser keeps nothing */ }
 }
 

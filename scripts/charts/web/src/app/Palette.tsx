@@ -9,7 +9,7 @@ import { shortName } from '../data/names';
 import { cx } from '../ds/cx';
 import { currentTheme, setTheme } from '../ds/theme';
 import { choose, pickPortfolio, visit } from './place';
-import { PAGES, SYMBOL, TOTAL, chartPath, holdingPath, periodsAt, sectionOf, yearPath, type Page } from './routes';
+import { PAGES, SECTIONS, SYMBOL, TOTAL, chartPath, holdingPath, periodsAt, sectionOf, yearPath, type Page } from './routes';
 import { turnAmounts, useHidden } from './settings';
 
 type Item = { id: string; group: string; name: string; note?: string; also?: string; run: () => void };
@@ -70,3 +70,13 @@ export function Palette({ page, choices, asked, sync, close }: { page?: Page; ch
     </dialog>
   );
 }
+
+// ----- the list under "?" -----
+const KEYS: [keys: string, does: string][] = [
+  ['Ctrl K', 'Search holdings, symbols, pages and actions'], ...SECTIONS.map((s): [string, string] => [`G then ${s.key.slice(3)}`, s.name]), ['[  ]', 'Previous and next tab'], ['1 to 7', 'Period, in the order shown'],
+  ['J  K', 'Next and previous row of the main table, or the next holding while one is open'], ['Enter', 'Open the holding in that row'], ['Shift Enter', 'Open it as a page'], ['/', 'Search in the page\'s table'], ['.', 'Hide or show amounts'], ['?', 'This list'], ['Esc', 'Close what is open'],
+];
+export const Keys = () => <>
+  <dl className="m-0 grid grid-cols-[auto_1fr] items-baseline gap-x-5 gap-y-2 text-[13px]">{KEYS.map(([keys, does]) => <div key={keys} className="contents"><dt><kbd className="whitespace-nowrap rounded bg-raised px-1.5 py-0.5 font-sans text-[12px] font-semibold text-ink">{keys}</kbd></dt><dd className="m-0 text-dim">{does}</dd></div>)}</dl>
+  <p className="mb-0 mt-4 text-[12px] leading-normal text-dim">Single keys do nothing while you type, on the chart page, or when they are turned off.</p>
+</>;
