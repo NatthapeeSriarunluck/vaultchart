@@ -86,14 +86,14 @@ at(asTable('Gain'), 'chart', [['F014', 'Day by day: Total gain', 'series.gain', 
 at(asTable('Cash'), 'chart', [['F015', 'Day by day: Cash', 'series.cash', 'money']]);
 at(asTable('Below the high'), 'chart', [['F016', 'Day by day: Below the high', 'series.investments_fall', 'percent']]);
 const EVERY = ['Overview', 'Cost', 'Gain', 'Price', 'Detail', 'Valuation'], sets = (...names: string[]) => names.map(name => positions(['choose', 'Columns', name]));
-const bars = positions(['choose', 'View', 'Bars']), map = positions(['choose', 'View', 'Map']);
+const bars = positions(['choose', 'View', 'Bars']), map = positions(['choose', 'View', 'Map']), pie = positions(['choose', 'View', 'Pie']);
 at(bars, 'dom', [
   ['F017', 'Gain', 'portfolio.holdings[].periods[].amount', 'gain'],
   ['F019', 'Gain on what is held now, over the period', 'portfolio.totals.periods[]', 'gain'],
 ]);
 at([bars, map], 'dom', [['F018', 'Simple return', 'portfolio.holdings[].periods[].pct', 'percent']]);
 at(sets(...EVERY), 'dom', [['F020', 'Holding', 'portfolio.holdings[].ticker, name', 'text']]);
-at([...sets(...EVERY), map, home()], 'dom', [['F021', 'Weight', 'portfolio.holdings[].weight; portfolio.cash.share; portfolio.totals.with_cash.weight', 'percent']]);
+at([...sets(...EVERY), map, pie, home()], 'dom', [['F021', 'Weight', 'portfolio.holdings[].weight; portfolio.cash.share; portfolio.totals.with_cash.weight', 'percent']]);
 at(sets('Overview', 'Price', 'Detail'), 'dom', [['F022', 'Price', 'portfolio.holdings[].price', 'price']]);
 at(sets('Overview', 'Detail'), 'dom', [
   ['F023', 'Average cost', 'portfolio.holdings[].avg_cost', 'price'],

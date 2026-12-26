@@ -1,4 +1,5 @@
 // The page of the holdings: a table in six sets of columns, bars and a map (docs/vaultchart/spec.md, 8.5). Its figures are checked in registry.spec.ts and figures.spec.ts.
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { SHORT, expect, open, shown, test } from './support';
 import { sound } from './sound';
@@ -11,7 +12,7 @@ const values = (page: Page, id: string, part?: string) => table(page).locator(`t
 const down = (values: number[]) => [...values].sort((a, b) => b - a), address = (page: Page, key: string) => new URL(page.url()).searchParams.get(key);
 const isOpen = async (page: Page, ticker: string) => { await expect.poll(() => new URL(page.url()).pathname).toBe('/h/' + ticker); await expect(panel(page)).toHaveCount(1); };
 
-test.describe('every form of the page', () => sound([...SETS.map(set => `/holdings?cols=${set}`), '/holdings?view=bars&r=1Y', '/holdings?view=map&r=1Y']));
+test.describe('every form of the page', () => sound([...SETS.map(set => `/holdings?cols=${set}`), '/holdings?view=bars&r=1Y', '/holdings?view=map&r=1Y', '/holdings?view=pie']));
 
 test.describe('the table', () => {
   test('is in order of value at first, the cash among the holdings, and the totals under them', async ({ page }) => {
@@ -210,6 +211,79 @@ test.describe('the bars and the map', () => {
   });
 });
 
+test.describe('the pie', () => {
+  const PIE = '/holdings?view=pie', labels = (page: Page) => page.getByRole('list', { name: 'Holdings by value' }).getByRole('listitem');
+
+  test('has a label with the ticker and the share for every slice, and offers no period', async ({ page }) => {
+    await open(page, PIE);
+    const said = await labels(page).evaluateAll(all => all.map(li => ({ id: li.dataset.key, text: (li as HTMLElement).innerText, share: Number(li.querySelector<HTMLElement>('[data-fig="F021"]')!.dataset.raw) })));
+    const slices = await page.getByRole('group', { name: 'Ring: holdings by value' }).locator('path[data-key]').evaluateAll(all => all.map(el => (el as SVGElement).dataset.key));
+    expect(said.map(l => l.id)).toEqual(slices);
+    expect(said.map(l => l.share)).toEqual(down(said.map(l => l.share)));
+    expect(Math.abs(said.reduce((sum, l) => sum + l.share, 0) - 1)).toBeLessThan(1e-6);
+    for (const { id, text } of said) { expect.soft(text).toContain(id!.replace(/\.BK(FUND)?$/, '')); expect.soft(text).toMatch(/\d\.\d%/); }
+    await expect(page.getByRole('group', { name: 'Period', exact: true })).toHaveCount(0);
+  });
+
+  test('no label is cut, lies on another or on the ring, at any width', async ({ page }) => {
+    for (const width of [1440, 800, 390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, PIE);
+      const boxes = await labels(page).evaluateAll(all => all.map(li => { const { left, right, top, bottom } = li.getBoundingClientRect(), ticker = li.querySelector('b')!; return { left, right, top, bottom, cut: ticker.scrollWidth > ticker.clientWidth + 1 && getComputedStyle(ticker).display !== 'inline' || li.firstElementChild!.scrollHeight > li.clientHeight + 1 }; }));
+      const ring = (await page.getByRole('group', { name: 'Ring: holdings by value' }).boundingBox())!;
+      expect.soft(ring.width, `${width} px`).toBeGreaterThan(90);
+      expect.soft(boxes.filter(b => b.cut), `${width} px: cut`).toEqual([]);
+      const meet = (a: typeof boxes[number], b: { left: number; right: number; top: number; bottom: number }) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+      expect.soft(boxes.filter((a, i) => boxes.slice(i + 1).some(b => meet(a, b)) || meet(a, { left: ring.x, right: ring.x + ring.width, top: ring.y, bottom: ring.y + ring.height })), `${width} px: on another`).toEqual([]);
+    }
+  });
+
+  test('a label has the logo of its company, and the first letter where there is none', async ({ page }) => {
+    await page.route(url => url.pathname === '/api/logo' && url.searchParams.get('symbol') === 'KO', route => route.fulfill({ status: 404, json: { error: 'No logo' } }));
+    await open(page, PIE);
+    const label = (id: string) => page.locator(`main li[data-key="${id}"]`);
+    await expect.poll(() => label('AAPL').locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+    for (const [id, letter] of [['KO', 'K'], ['DEMOEQ.BKFUND', 'D']]) { await expect(label(id).getByText(letter, { exact: true })).toBeVisible(); await expect(label(id).locator('img')).toHaveCount(0); }
+    await expect(label('Cash').locator('img')).toHaveCount(0);
+  });
+
+  test('is saved as a picture with every ticker, share and logo in it, from a phone as well', async ({ page }) => {
+    await page.addInitScript(() => {
+      const drawn: string[] = [], proto = CanvasRenderingContext2D.prototype, fill = proto.fillText, image = proto.drawImage;
+      Object.assign(window, { drawn });
+      proto.fillText = function (text, x, y) { drawn.push(text); return fill.call(this, text, x, y); };
+      proto.drawImage = function (this: CanvasRenderingContext2D, ...all: unknown[]) { drawn.push('a logo'); return (image as (...all: unknown[]) => void).apply(this, all); } as typeof image;
+    });
+    for (const size of [{ width: 1440, height: 900 }, PHONE]) {
+      await page.setViewportSize(size);
+      await open(page, PIE);
+      const said = await labels(page).evaluateAll(all => all.map(li => [li.querySelector('b')!.textContent, li.querySelector('[data-fig]')!.textContent])), logos = await labels(page).locator('img').count();
+      const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save as image' }).click()]), png = readFileSync(await file.path());
+      expect(file.suggestedFilename()).toMatch(/^holdings-\d{4}-\d\d-\d\d\.png$/);
+      expect(png.subarray(1, 4).toString()).toBe('PNG');
+      expect(png.readUInt32BE(16), 'its width').toBe(2400);
+      const drawn = await page.evaluate(() => (window as unknown as { drawn: string[] }).drawn);
+      for (const text of said.flat()) expect.soft(drawn).toContain(text);
+      expect.soft(logos).toBeGreaterThan(3);
+      expect.soft(drawn.filter(d => d === 'a logo')).toHaveLength(logos);
+    }
+    await open(page, '/holdings?view=map');
+    await expect(page.getByRole('button', { name: 'Save as image' })).toHaveCount(0);
+  });
+
+  test('a label and a slice open the holding, and the cash opens nothing', async ({ page }) => {
+    await open(page, PIE);
+    await expect(labels(page).filter({ hasText: 'Cash' }).getByRole('link')).toHaveCount(0);
+    await labels(page).getByRole('link', { name: /^NVDA/ }).click();
+    await isOpen(page, 'NVDA');
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toHaveCount(0);
+    const ring = (await page.getByRole('group', { name: 'Ring: holdings by value' }).boundingBox())!;
+    await page.mouse.click(ring.x + ring.width * 0.62, ring.y + ring.height * 0.1);      // just right of the top: the largest
+    await isOpen(page, 'AAPL');
+  });
+});
+
 test('a portfolio in which nothing is held now says so', async ({ page }) => {
   await page.route(url => url.pathname === '/api/portfolio', async route => { const answer = await route.fetch(), json = await answer.json(); await route.fulfill({ response: answer, json: { ...json, holdings: [] } }); });
   await open(page, '/holdings');
@@ -218,5 +292,5 @@ test('a portfolio in which nothing is held now says so', async ({ page }) => {
   await expect.poll(() => new URL(page.url()).pathname).toBe('/holdings/closed');
 });
 test('it works for an owner with a short history', async ({ page }) => {
-  for (const view of ['table', 'bars', 'map']) { await open(page, `/holdings?view=${view}&r=1Y`, SHORT); await expect(page.locator('main')).not.toContainText(/NaN|undefined/); }
+  for (const view of ['table', 'bars', 'map', 'pie']) { await open(page, `/holdings?view=${view}&r=1Y`, SHORT); await expect(page.locator('main')).not.toContainText(/NaN|undefined/); }
 });
