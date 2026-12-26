@@ -20,8 +20,8 @@ export function Every(_: PageProps) {
   const groups = grouped(M);
   return <div className={cx(PAGE, 'gap-4')}>
     {error && <Late error={error} at={at} />}
-    {!M.available ? <EmptyState action={<Link to="/holdings" className={cx(BTN, 'max-md:min-h-11')}>Open Holdings</Link>}>The memos could not be read ({M.reason}), so it is not known which holdings need attention.</EmptyState>
-      : !groups.length ? <EmptyState action={<Link to="/ledger" className={cx(BTN, 'max-md:min-h-11')}>Open the transactions</Link>}>Nothing is held now.</EmptyState> : <>
+    {!M.available ? <EmptyState action={<Link to="/holdings" className={BTN}>Open Holdings</Link>}>The memos could not be read ({M.reason}), so it is not known which holdings need attention.</EmptyState>
+      : !groups.length ? <EmptyState action={<Link to="/ledger" className={BTN}>Open the transactions</Link>}>Nothing is held now.</EmptyState> : <>
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <p className="m-0 text-note text-dim">{M.as_of && <>Memo file of {dated(M.as_of)}{M.old && <span className="text-text">, too old for an all-clear</span>}. </>}Weights are shares of the Total.</p>
           <Seg label="View" items={VIEWS} value={view} onChange={setView} /></div>

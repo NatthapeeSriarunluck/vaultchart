@@ -30,7 +30,7 @@ const COLUMNS: Col<WebullRow>[] = [
 
 export function WebullCheck() {
   const [d, setD] = useState<WebullResult>(), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const load = async () => { setBusy(true); setError(''); try { setD(await getJSON('/api/webull')); } catch (e) { setError((e as Error).message); } setBusy(false); };
+  const load = async () => { if (busy) return; setBusy(true); setError(''); try { setD(await getJSON('/api/webull')); } catch (e) { setError((e as Error).message); } setBusy(false); };
   const cash = Object.entries(d?.cash ?? {});
   return <Section title="Webull check" control={<Btn onClick={load} aria-disabled={busy}>{busy ? 'Checking' : d ? 'Check again' : 'Check against Webull'}</Btn>}
     scope={d && <span role="status" data-fig="F102">{d.rows.length} {d.rows.length === 1 ? 'holding' : 'holdings'} · {d.mismatches ? `${d.mismatches} ${d.mismatches === 1 ? 'differs' : 'differ'} from the Sheet` : 'all match the Sheet'}</span>}

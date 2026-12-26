@@ -10,7 +10,7 @@ function money(base: Currency) {
   const symbol = base === 'THB' ? '฿' : '$', usual = base === 'THB' ? 0 : 2;
   const plain = (v: number, d = usual, plus = '') => signed(v, symbol + fixed(v, d), plus);
   const compact = (v: number, plus = '') => {
-    const a = Math.abs(v), unit = ([[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const).find(([n]) => a >= n);
+    const a = Math.abs(v), unit = ([[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const).find(([n]) => a >= 0.9995 * n);      // 999,600 rounds to 1.0M, not to 1000K
     return signed(v, symbol + (unit ? (a / unit[0]).toFixed(a / unit[0] < 9.95 ? 1 : 0) + unit[1] : a.toFixed(0)), plus);
   };
   return { money: plain, compact, signed: (v: number) => plain(v, usual, '+') };

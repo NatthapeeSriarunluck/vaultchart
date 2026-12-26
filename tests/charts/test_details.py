@@ -69,3 +69,22 @@ def test_the_three_sources_are_read_side_by_side(monkeypatch):
     a = details.details("AAA")
     assert "partial" not in a
     assert (a["name"], [v["now"] for v in a["valuation"]], [n["title"] for n in a["news"]]) == ("Invented Inc.", [10.0], ["Invented news"])
+
+
+@pytest.mark.parametrize("site, name", [("stockanalysis", "valuation"), ("/v1/finance/search", "news")])
+def test_multiples_and_headlines_that_could_not_be_read_are_named_and_a_company_without_them_is_not(yahoo, monkeypatch, site, name):
+    yahoo["says"], real = FULL, details._get
+
+    def get(error):
+        def ask(opener, url):
+            if site in url:
+                raise error
+            return real(opener, url)
+        return ask
+
+    monkeypatch.setattr(details, "_get", get(TimeoutError()))
+    a = details.details("AAA")
+    assert (a["unread"], a[name]) == ([name], []) and "partial" not in a
+    if name == "valuation":
+        monkeypatch.setattr(details, "_get", get(urllib.error.HTTPError("https://invented", 404, "Not Found", None, io.BytesIO(b""))))      # it lists no such share
+        assert "unread" not in details.details("AAA")

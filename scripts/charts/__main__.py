@@ -64,6 +64,7 @@ _asking = {}                     # key -> the Future of a lookup that is on its 
 _asking_lock = threading.Lock()
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 SYNC_EVERY = 300                 # seconds between automatic re-reads of the Sheet
+_histories = {}                 # symbol -> the last price history that was read, for when a later reading fails
 _sync = {"at": 0.0, "read": 0.0, "ok": None, "error": "", "trades": 0, "changed_at": 0.0}      # at: when it was last tried; read: when that last worked
 _tab = {"listed": None, "warnings": [], "error": "", "at": 0.0}         # the last good reading of the Sheet's portfolios tab
 _sync_lock = threading.Lock()
@@ -359,11 +360,12 @@ def watch_row(symbol):
         volumes = [d[4] or 0 for d in days[-64:-1]]                 # about three months
         dated = [(t, c) for t, c in zip(res.get("timestamp") or [], q.get("close") or []) if c is not None]
         last = meta.get("regularMarketPrice") or c
+        prev = close_before(meta, res.get("timestamp") or [], q.get("close") or []) if meta.get("regularMarketPrice") and meta.get("regularMarketTime") else days[-2][3]
         since = dated[-1][0] - 365 * 86400
         local = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t + (meta.get("gmtoffset") or 0)))        # the exchange's own date
         year = [(d[1], d[2]) for d, (t, _) in zip(days, dated) if t > since and d[1] and d[2]] or [(last, last)]
         return {"symbol": symbol, "name": meta.get("longName") or meta.get("shortName") or "", "currency": meta.get("currency") or "",
-                "decimals": meta.get("priceHint", 2), "last": last, "prev": days[-2][3],
+                "decimals": meta.get("priceHint", 2), "last": last, "prev": prev,
                 "year_low": min(x[1] for x in year), "year_high": max(x[0] for x in year), "changes": period_changes([(local(t), c) for t, c in dated], last),
                 "open": o, "high": h, "low": l, "volume": v or 0, "avg_volume": sum(volumes) / len(volumes),
                 "spark": [d[3] for d in days[-30:]], "ext": ahead.result()}
@@ -413,6 +415,13 @@ def traded_at(meta, stamps):
     return stamps[-1] if at and stamps and 0 <= at - stamps[-1] < 20 * 3600 else at
 
 
+def close_before(meta, stamps, closes):
+    """The last close before the day of the latest trade. Yahoo has that trade before it fills in the day's close. None without a trade or an earlier close."""
+    day, now = lambda ts: (ts + (meta.get("gmtoffset") or 0)) // 86400, traded_at(meta, stamps)
+    before = [c for t, c in zip(stamps, closes) if c is not None and day(t) < day(now)] if now else []
+    return before[-1] if before else None
+
+
 def five_days(symbol):
     """The last five daily bars. Never kept: quote() and last_close() ask for the same, so those who ask at once share one request."""
     return cached(("5d", symbol), 0, lambda: fetch(chart_path(symbol), {"range": "5d", "interval": "1d"})["chart"]["result"][0])
@@ -424,15 +433,13 @@ def quote(symbol):
             navs = navs_of(symbol)
             return moved({"price": navs[-1][1], "prev": navs[-2][1] if len(navs) > 1 else None, "decimals": 4, "currency": "THB"})
         res = five_days(symbol)
-        meta = res["meta"]
-        day = lambda ts: (ts + (meta.get("gmtoffset") or 0)) // 86400
-        closes = [(day(t), c) for t, c in zip(res.get("timestamp") or [], res["indicators"]["quote"][0].get("close") or []) if c is not None]
-        live, now = meta.get("regularMarketPrice"), traded_at(meta, res.get("timestamp") or [])
-        if live and now:        # the latest trade, which Yahoo has before it fills in the day's close; prev = the last close before that day
-            before = [c for d, c in closes if d < day(now)]
-            price, prev = live, before[-1] if before else None
+        meta, stamps, closes = res["meta"], res.get("timestamp") or [], res["indicators"]["quote"][0].get("close") or []
+        live = meta.get("regularMarketPrice")
+        if live and traded_at(meta, stamps):
+            price, prev = live, close_before(meta, stamps, closes)
         else:
-            price, prev = closes[-1][1], closes[-2][1] if len(closes) > 1 else None
+            known = [c for _, c in zip(stamps, closes) if c is not None]
+            price, prev = known[-1], known[-2] if len(known) > 1 else None
         return moved({"price": price, "prev": prev, "decimals": meta.get("priceHint", 2), "currency": meta.get("currency") or ""})
     except Exception:
         return None
@@ -547,7 +554,20 @@ def load_desk(indexes):
     start = min(int(time.mktime(time.strptime(min(t["date"] for t in trades), "%Y-%m-%d"))) - 10 * 86400, int(time.mktime(today().timetuple())) - 375 * 86400)
     traded = sorted({t["ticker"] for t in trades if t["action"] in ("BUY", "SELL")})
 
+    late = set()                                              # whose history could not be read this time
+
     def history(symbol):
+        """Its prices, splits and dividends, or those read before when they cannot be read now: without its splits a holding has the wrong shares.
+        A failed rate is not replaced here: desk() then keeps the whole last reading, and says so."""
+        found = read_history(symbol)
+        if found:
+            _histories[symbol] = found
+        elif symbol in _histories and symbol != "THB=X":
+            late.add(symbol)
+            return _histories[symbol]
+        return found
+
+    def read_history(symbol):
         if symbol.endswith(FUND):
             navs = navs_of(symbol)
             return {"currency": "THB", "closes": dict(navs), "splits": [], "divs": []} if navs else None
@@ -578,7 +598,7 @@ def load_desk(indexes):
         companies = sorted({engine.underlying(t) for t in held if engine.kind_of(t, hist.get(t)) in ("US stocks", "Thai DRs on US stocks")})
         valued = pool.submit(fair_values, held)               # these three wait for other sites, so they run beside the prices
         written = pool.submit(memo_source, held)
-        due = pool.submit(lambda: cached(("earnings", tuple(companies)), 6 * 3600, lambda: earnings_dates(companies)))
+        due = pool.submit(lambda: earnings_of(tuple(companies)))
         hist.update(zip(live, pool.map(lambda s: newest(s, hist[s]), live)))
     no_rate = not hist.get("THB=X")
     if no_rate:
@@ -595,7 +615,7 @@ def load_desk(indexes):
         unpriced={t: f"Finnomena did not return its price ({_nav_errors.get(t, 'no data')})." if t.endswith(FUND) else "No price history was found." for t in held if not hist.get(t)},
         unused=ledger.get("unused", []),
         sheet={"ok": _sync["ok"], "at": _sync["read"], "error": _sync["error"], "latest_trade": ledger["latest_trade"], "read_on": ledger["generated"]},
-        health={"skipped": ledger.get("skipped", []), "tab": dict(_tab), "not_assigned": [t for t in not_assigned if t in held], "webull": {"live": webull_live, "days": len({t["date"] for t in webull_rows})}, "memos": written.result()})
+        health={"skipped": ledger.get("skipped", []), "tab": dict(_tab), "not_assigned": [t for t in not_assigned if t in held], "late": sorted(late & set(held)), "webull": {"live": webull_live, "days": len({t["date"] for t in webull_rows})}, "memos": written.result()})
     if no_rate:
         raise NoRate(made)
     return made
@@ -725,7 +745,9 @@ def sources():
     """When each outside source was last read."""
     at = lambda *kinds: max((when for key, (when, value) in list(_cache.items()) if isinstance(key, tuple) and key[0] in kinds and value), default=None)
     webull, memo = desk().health["webull"], memos.found(desk()).source
-    fund_errors = [f"{t.replace(FUND, '')}: {why}" for t, why in _nav_errors.items()]
+    fund_errors = [f"{t.replace(FUND, '')}: {why}" for t, why in list(_nav_errors.items())]
+    late_dates = [f"{symbol}: {why}" for symbol, why in sorted(_earnings_errors.items())]
+    asked = any(key[0] == "earnings" for key in list(_cache) if isinstance(key, tuple))      # an answer without any date is an answer too
     list_errors = [f"{id}: {why}" for id, why in list(_list_errors.items())]
     return [
         {"id": "sheet", "name": "Google Sheet, trades", "ok": _sync["ok"], "at": _sync["read"] or None, "detail": _sync["error"]},
@@ -735,7 +757,7 @@ def sources():
         {"id": "lists", "name": "Fund companies, what funds hold", "ok": not list_errors if at("list") or list_errors else None, "at": at("list"),
          "detail": "; ".join(list_errors) or ("" if at("list") else "Read when Allocation is opened.")},
         {"id": "webull", "name": "Webull, cash", "ok": webull["live"], "at": at("webull_cash") if webull["live"] else None, "detail": f"{webull['days']} days on record"},
-        {"id": "earnings", "name": "Finnhub, earnings dates", "ok": bool(at("earnings")) if env("FINNHUB_API_KEY") else None, "at": at("earnings"), "detail": "" if env("FINNHUB_API_KEY") else "No key is set up."},
+        {"id": "earnings", "name": "Finnhub, earnings dates", "ok": asked and not late_dates if env("FINNHUB_API_KEY") else None, "at": None if late_dates else at("earnings"), "detail": "; ".join(late_dates) if env("FINNHUB_API_KEY") else "No key is set up."},
         {"id": "memos", "name": "Memo file", "ok": memo.file is not None, "at": _desk["at"] or None if memo.file is not None else None, "detail": "" if memo.file is not None else f"{memo.reason[0].upper()}{memo.reason[1:]}."},
         {"id": "models", "name": "Valuation models", "ok": bool(desk().fair_as_of), "at": None, "detail": f"as of {desk().fair_as_of}" if desk().fair_as_of else "They could not be read."}]
 
@@ -782,6 +804,8 @@ def entry_levels(symbol):
         return {"symbol": symbol, "levels": []}
     code = engine.underlying(symbol)
     daily_bars, weekly_bars = price_bars(code, "1d"), price_bars(code, "1w")
+    if not daily_bars:
+        return {"symbol": symbol, "levels": []}
     price, model_levels, future = daily_bars[-1]["c"], [], None
     try:
         models = load_models(outside.file("assumptions.json"))
@@ -822,11 +846,13 @@ def earnings_dates(symbols):
     window = {"from": first, "to": date.fromordinal(now.toordinal() + 120).isoformat(), "token": key}
 
     def one(symbol):
+        _earnings_errors.pop(symbol, None)
         url = "https://finnhub.io/api/v1/calendar/earnings?" + urllib.parse.urlencode({**window, "symbol": symbol})
         try:
             with outside.open_url(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15) as resp:
                 rows = json.load(resp).get("earningsCalendar") or []
-        except Exception:
+        except Exception as e:
+            _earnings_errors[symbol] = f"{type(e).__name__}: {e}"[:120]
             return None
         rows = sorted(r for r in ((r.get("date") or "", r) for r in rows) if r[0] >= first)
         if not rows:
@@ -838,6 +864,20 @@ def earnings_dates(symbols):
 
     with ThreadPoolExecutor(6) as pool:
         return sorted((r for r in pool.map(one, symbols) if r), key=lambda r: r["date"])
+
+
+_earnings_errors = {}           # symbol -> why its next earnings date could not be read, shown under Data health
+
+
+def earnings_of(companies):
+    """earnings_dates, kept for six hours, or for a minute when one of them could not be read."""
+    key = ("earnings", companies)
+    for sold in _earnings_errors.keys() - set(companies):
+        _earnings_errors.pop(sold, None)
+    found = cached(key, 6 * 3600, lambda: earnings_dates(companies))
+    if any(symbol in _earnings_errors for symbol in companies) and outside.now() - _cache[key][0] < 1:        # just failed
+        _cache[key] = (outside.now() - 6 * 3600 + 60, found)
+    return found
 
 
 def search(text):
@@ -909,7 +949,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, {"symbol": symbol, "valuation": [], "news": []})
                 code = engine.underlying(symbol)                # a Thai DR shows the company behind it
                 info = cached(("details", code), 1800, lambda: company.details(code))
-                if info.get("partial"):
+                if info.get("partial") or info.get("unread"):
                     _cache.pop(("details", code), None)         # do not keep a failed read for half an hour
                 return self.reply(200, info)
             if url.path == "/api/logo":

@@ -90,6 +90,7 @@ let ownCost;             // the average cost of a share as the page around the c
 const computed = new Map();
 let panes = [], parts = [], paintId = 0, loadToken = 0, landed = 0, statusBase = '';      // landed: the load that brought the bars
 let barsOf = '';         // the interval of the bars that are shown: while another one loads, state.interval is already that one
+let barsExt = '';        // and whether they have those outside regular hours
 let ends = [];           // what stop() undoes: every listener, timer and observer
 let pending = {};        // what is being asked for in this run. stop() puts a new one in its place, which tells a late answer that it is late
 const on = (target, type, fn, how) => { target.addEventListener(type, fn, how); ends.push(() => target.removeEventListener(type, fn, how)); };
@@ -127,16 +128,39 @@ const narrow = () => plotW() < 560;      // the first line of the legend takes t
 const barWidth = w => Math.min(60, Math.max(1.5, w));
 const X = i => plotW() - (state.right - i) * state.barW - state.barW / 2;
 const idxAt = x => state.right - (plotW() - x - state.barW / 2) / state.barW;
+const WEEK = 604800;
+let week = [];           // when the bars of a usual week come, in seconds after the last bar: how the days to come are laid out. Empty: one bar a step
+/** The fullest of the last five weeks, so that a holiday does not count. A market that is shut at night or at the weekend has no bars then. */
+function usualWeek() {
+  const b = state.bars, end = b.at(-1)?.t;
+  week = [];
+  if (STEP[barsOf] >= WEEK) return;
+  for (let k = 1; k <= 5 && b.length && b[0].t <= end - k * WEEK; k++) {
+    const from = end - k * WEEK, found = b.filter(x => x.t > from && x.t <= from + WEEK).map(x => x.t - from);
+    if (found.length > week.length) week = found;
+  }
+}
+/** Seconds from the last bar to the k-th that is still to come. */
+const ahead = k => !week.length ? k * STEP[barsOf] : k < 1 ? 0 : Math.floor((k - 1) / week.length) * WEEK + week[(k - 1) % week.length];
 function timeAt(i) {
   const b = state.bars, n = b.length, s = STEP[barsOf];
   if (i < 0) return b[0].t + i * s;
-  if (i >= n - 1) return b[n - 1].t + (i - (n - 1)) * s;
+  if (i >= n - 1) {
+    const k = i - (n - 1), lo = Math.floor(k);
+    return b[n - 1].t + ahead(lo) + (k - lo) * (ahead(lo + 1) - ahead(lo));
+  }
   const lo = Math.floor(i);
   return b[lo].t + (i - lo) * (b[lo + 1].t - b[lo].t);
 }
 function idxOf(t) {
   const b = state.bars, n = b.length, s = STEP[barsOf];
-  if (t >= b[n - 1].t) return n - 1 + (t - b[n - 1].t) / s;
+  if (t >= b[n - 1].t) {
+    const past = t - b[n - 1].t;
+    if (!week.length) return n - 1 + past / s;
+    let lo = Math.floor(past / WEEK) * week.length, hi = lo + week.length + 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ahead(m) <= past) lo = m; else hi = m; }
+    return n - 1 + lo + (past - ahead(lo)) / (ahead(hi) - ahead(lo));
+  }
   if (t <= b[0].t) return (t - b[0].t) / s;
   let lo = 0, hi = n - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (b[m].t <= t) lo = m; else hi = m; }
@@ -214,6 +238,7 @@ function heikin(b) {
 }
 
 function recalc() {
+  usualWeek();
   const b = state.bars, col = k => b.map(x => x[k]);
   const s = { n: b.length, t: col('t'), o: col('o'), h: col('h'), l: col('l'), c: col('c'), v: col('v') };
   s.hl2 = s.h.map((h, i) => (h + s.l[i]) / 2);
@@ -243,6 +268,10 @@ async function load(reset) {
   try { data = await getJSON(`/api/chart?symbol=${encodeURIComponent(state.symbol)}&interval=${state.interval}${extFlag()}`); }
   catch (e) {
     if (token !== loadToken) return;
+    if (state.bars.length && shown === state.symbol && barsOf === state.interval && barsExt === extFlag()) {      // the same chart read again: what is there stays, and is said to be late
+      landed = token;
+      return status(statusBase, ui.at, true);
+    }
     if (reset) noBars(`Could not load ${state.symbol}: ${e.message}`);
     return status(`Update failed: ${e.message}`);
   }
@@ -250,7 +279,7 @@ async function load(reset) {
   if (!data.bars.length) return noBars(`No ${state.interval} price data for ${state.symbol}.`);
   const oldN = state.bars.length;
   landed = token;
-  state.bars = data.bars; state.meta = data.meta; parts = []; barsOf = state.interval;
+  state.bars = data.bars; state.meta = data.meta; parts = []; barsOf = state.interval; barsExt = extFlag();
   try { state.dtf = new Intl.DateTimeFormat('en-GB', { timeZone: data.meta.timezone, year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); }
   catch { state.dtf = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); }
   if (reset) state.right = data.bars.length - 1 + 8; else state.right += data.bars.length - oldN;
@@ -784,7 +813,8 @@ function saveDrawings() {
   if (LS.set('drawings', state.drawings)) { there = structuredClone(state.drawings); ui.unsaved = 0; } else ui.unsaved ||= ++warned;
   emit(); draw();
 }
-function pushUndo() { state.undo.push([state.symbol, structuredClone(dlist())]); if (state.undo.length > 60) state.undo.shift(); }
+let styling = '';        // the drawing and the setting of it that is being typed or picked: all of that is taken back at once
+function pushUndo() { styling = ''; state.undo.push([state.symbol, structuredClone(dlist())]); if (state.undo.length > 60) state.undo.shift(); }
 /** Takes back the last change to the drawings of the symbol that is shown; those of another one are left as they are. */
 function undo() {
   const at = here() ? state.undo.findLastIndex(([symbol]) => symbol === state.symbol) : -1;
@@ -793,7 +823,7 @@ function undo() {
   state.drawings[symbol] = structuredClone(before);
   select(null); saveDrawings();
 }
-function select(id) { state.sel = id; syncBar(); draw(); }
+function select(id) { styling = ''; state.sel = id; syncBar(); draw(); }
 function setTool(t) {
   state.tool = readOnlyRun ? '' : t; state.draft = null; state.brushing = false;
   if (state.tool) state.hideDraw = false;      // or what it draws would not be seen
@@ -819,6 +849,8 @@ function syncBar() { emit(); }
 function setStyle(key, value) {
   const d = selected();
   if (!d) return;
+  const step = `${d.id} ${key}`;
+  if (d.style[key] !== value && step !== styling) { pushUndo(); if (key === 'text' || key === 'color') styling = step; }      // these two change with every letter, and with every move over the colours
   d.style[key] = value;
   const { text, ...keep } = d.style;
   state.toolStyle[d.type] = keep; LS.set('toolStyle', state.toolStyle);
@@ -1261,7 +1293,7 @@ function start(canvas, { symbol, interval, readOnly = false, hideAmounts = false
   on(window, 'vc-theme', () => { applyTheme(); draw(); });
   on(window, 'storage', e => {      // another window drew something, or changed the indicators
     if (e.key === 'vc.drawings') { mergeDrawings(); emit(); draw(); }
-    if (e.key === 'vc.inds') { state.inds = saved().inds; recalc(); emit(); draw(); }
+    if (e.key === 'vc.inds' && !readOnlyRun) { state.inds = saved().inds; recalc(); emit(); draw(); }
   });
   bindEvents();
   const size = new ResizeObserver(resize);
