@@ -1,5 +1,7 @@
 // The frame around every page, at every width: the navbar, the tabs, the phone's two bars, and what opens from them
 // (docs/vaultchart/spec.md, 6.1 to 6.3 and 7.5 to 7.8). What is expected here is written out from the spec, not read from the app.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import { USUAL, check } from './figures';
@@ -289,6 +291,28 @@ test('"Load the app again" does not wait for a connection that never answers', a
   await again.click();
   await asked;
   await context.close();
+});
+
+test('"Load the app again" replaces a wrong answer that the browser kept', async ({ browser }) => {
+  // A server of its own, because the browser keeps nothing that a test answers through `route`. The first answer for the page's code is "not found", to be kept for a year.
+  let wrong = 0;
+  const between = createServer(async (request, response) => {
+    if (/^\/assets\/Risk-/.test(request.url!) && !wrong++) return response.writeHead(404, { 'Cache-Control': 'max-age=31536000, immutable' }).end();
+    const answer = await fetch(MAIN + request.url);
+    response.writeHead(answer.status, { 'Content-Type': answer.headers.get('content-type')!, 'Cache-Control': answer.headers.get('cache-control')! }).end(Buffer.from(await answer.arrayBuffer()));
+  });
+  await new Promise<void>(ready => between.listen(0, '127.0.0.1', ready));
+  const context = await browser.newContext(), page = await context.newPage();
+  const address = `http://127.0.0.1:${(between.address() as AddressInfo).port}/performance/risk`, alert = page.getByRole('alert').filter({ hasText: 'newer version' });
+  await page.goto(address);
+  await expect(alert).toBeVisible();
+  await page.goto(address);
+  await expect(alert).toBeVisible();                                      // the server has the file, the browser does not ask
+  expect(wrong).toBe(1);
+  await alert.getByRole('button', { name: 'Load the app again' }).click();
+  await expect(page.locator('main [data-fig]').first()).toBeVisible();
+  await context.close();
+  between.close();
 });
 
 test('the navbar stays on top when the page scrolls, and so do both bars on a phone', async ({ page }) => {
@@ -678,6 +702,22 @@ test('the arrow reads the Sheet again and is off meanwhile; on a phone it is a b
 });
 
 // ----- while an answer is on its way -----
+test('opening the menu of the currency, or that of the cost basis, asks for what is on screen under the other one, so that the choice itself waits for nothing', async ({ page }) => {
+  await open(page, '/');
+  for (const [menu, other, word] of [[picker, ['base', 'USD'], 'USD'], [account, ['basis', 'fifo'], 'First in, first out']] as const) {
+    const asked: string[] = [], count = (r: { url(): string }) => { const { pathname, searchParams: q } = new URL(r.url()); if (/^\/api\/(portfolio|series)$/.test(pathname) && q.get('p') === 'Total' && q.get(other[0]) === other[1] && ['ALL', null].includes(q.get('r'))) asked.push(pathname); };
+    page.on('request', count);
+    await menu(page).click();
+    await expect.poll(() => [...asked].sort()).toEqual(['/api/portfolio', '/api/series']);
+    await page.waitForLoadState('networkidle');
+    await layer(page).getByRole('button', { name: word, exact: true }).click();
+    await shown(page);
+    expect(asked, 'and not once more by the choice').toHaveLength(2);
+    page.off('request', count);
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('while an answer is on its way the page is marked busy, and its figures keep the portfolio and currency they are for', async ({ page }) => {
   await open(page, '/');
   const hero = page.locator('main header').filter({ has: page.locator('[data-fig="F005"]') }), busy = page.locator('main [aria-busy]').first(), usd = await hold(page, portfolio('Total', 'USD'));

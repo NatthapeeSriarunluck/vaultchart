@@ -2,8 +2,6 @@
 import type { ReactNode } from 'react';
 import type { Figure, HoldingRow } from '../data/api';
 import type { Portfolio } from '../data/scope';
-import { downloadCsv } from '../data/csv';
-import { Btn } from '../ds/Button';
 
 /** What every page is given: the main answer, and on the page of one holding its ticker. */
 export type PageProps = { D: Portfolio; symbol?: string };
@@ -18,8 +16,6 @@ export function Why({ of }: { of: [name: string, v: Figure | undefined][] }) {
   return <>{[...reasons].map(([why, names]) => <p key={why} className="m-0 mb-2 text-note text-text">{names.join(' and ')}: {why}</p>)}</>;
 }
 
-type Cell = string | number | null | undefined;
-export const Csv = ({ name, rows }: { name: string; rows: () => Cell[][] }) => <Btn data-export="Export this table" onClick={() => downloadCsv(name, rows())} title="Download as a spreadsheet file">Export CSV</Btn>;
 /** The holdings, with the Total's cash as one more line. */
 export type HeldRow = Pick<HoldingRow, 'ticker' | 'name' | 'currency' | 'value' | 'weight' | 'cost' | 'cost_share' | 'drift'> & Partial<HoldingRow>;
 export const withCash = (D: Portfolio): HeldRow[] => D.cash && (D.cash.value.value ?? 0) > 0

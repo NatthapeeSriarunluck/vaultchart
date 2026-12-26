@@ -5,6 +5,7 @@ process (this file, run as a module) that writes them as JSON, once for all the 
 """
 import csv
 import dataclasses
+import gc
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import sys
 import threading
 import time
 import typing
+import weakref
 from pathlib import Path
 
 import pytest
@@ -157,10 +159,23 @@ def kept_in_memory(app):
             "same summary": first["summary"] is second["summary"], "same desk after reading again": app.desk() is desk}
 
 
+def replaced(app):
+    """Whether a Desk that every route has answered from leaves memory as soon as another takes its place."""
+    old = app._desk["desk"]                                 # broken_contract() asked every route, and no Desk was made since
+    asked, old = sorted({key if isinstance(key, str) else key[0] for key in old.kept}), weakref.ref(old)
+    gc.disable()                                            # or it could find the Desk in time by chance
+    try:
+        app._desk["desk"] = dataclasses.replace(app._desk["desk"], kept={}, busy=threading.RLock())
+        return {"kept": asked, "gone": old() is None}
+    finally:
+        gc.enable()
+
+
 def work(name, out):
     from scripts.charts import __main__ as app
     app.sync_sheet(True)
     found = {"contract": broken_contract(app), "memos": app.portfolio_route("/api/memos", {}), "attention": app.portfolio_route("/api/attention", {})}
+    found["replaced"] = replaced(app)
     if name == "main":
         symbols = [key.removeprefix("row=").removesuffix(" period=1W") for key in EXPECTED["any"]["F262"] if key.startswith("row=") and key.endswith(" period=1W")]
         found["refusals"] = refusals(app)
@@ -435,11 +450,26 @@ def test_requests_that_arrive_together_make_one_replay(monkeypatch):
     assert len(replays) == 1 and len(got) == 8 and all(answer is got[0] for answer in got)
 
 
+# ---------- the memory of a Desk that is replaced ----------
+@pytest.mark.parametrize("name", ["main", "short"])
+def test_a_replaced_desk_leaves_memory_at_once(made, name):
+    """Nothing it kept may point back at it: such a circle stays until Python's garbage collection, and a new Desk comes every 20 seconds."""
+    assert made[name]["replaced"] == {"kept": ["/api/grid", "/api/holding", "/api/lots", "/api/portfolio", "/api/series", "/api/trades", "daily", "lines", "market", "memos", "view"], "gone": True}
+
+
+def test_a_request_can_finish_with_the_desk_that_was_replaced_meanwhile():
+    view = invented().view("THB", "average")                    # the View alone holds the Desk now, as in the routes
+    gc.collect()
+    assert view.desk.answer("/api/lots", view) == (desk := invented()).answer("/api/lots", desk.view("THB", "average"))
+    assert view.desk.view("THB", "average").book is view.book   # and what was worked out is still shared
+
+
 # ---------- benchmarks ----------
 def test_a_benchmark_a_request_asks_for_is_not_the_one_dropped(monkeypatch):
     from scripts.charts import __main__ as server
     read = []
     monkeypatch.setattr(server, "load_desk", lambda indexes: read.append(indexes) or invented())
+    monkeypatch.setattr(server, "with_indexes", lambda desk, loaded, indexes: read.append(indexes) or invented())
     monkeypatch.setattr(server, "_desk", {"at": 0.0, "desk": None, "indexes": tuple(answers.INDEXES)})
     server.desk(("AAA", "BBB", "CCC", "DDD"))
     server.desk(("AAA", "EEE"))                                 # one too many: BBB is the oldest that nobody asks for now

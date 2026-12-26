@@ -161,7 +161,7 @@ def test_a_file_that_cannot_be_read_is_not_an_empty_journal(path, spoil):
 
 def test_the_route_answers_from_the_file_and_the_memos_stay_when_it_is_spoilt(path, monkeypatch):
     d = desk({"AAA": 10})
-    monkeypatch.setattr(app, "desk", lambda indexes=(): d)
+    monkeypatch.setattr(app, "desk", lambda *a, **k: d)
 
     def route(path_, entries):
         path.write_text(entries, encoding="utf-8")

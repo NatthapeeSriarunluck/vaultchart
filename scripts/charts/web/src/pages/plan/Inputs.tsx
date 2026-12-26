@@ -1,9 +1,11 @@
 // What the owner sets: the new money, whether anything may be sold, and the target of each company and of the cash. What has no target of its own shares the rest.
-import { useId, type ReactNode } from 'react';
+import { memo, useCallback, useId, type ReactNode } from 'react';
 import { Link } from '../../app/place';
 import { holdingPath } from '../../app/routes';
+import { useHidden } from '../../app/settings';
 import type { Figure, PlanCash, PlanRow, RebalanceAnswer } from '../../data/api';
 import { useScope } from '../../data/scope';
+import { store } from '../../data/store';
 import { Btn } from '../../ds/Button';
 import { cx } from '../../ds/cx';
 import { Section } from '../../ds/Section';
@@ -17,8 +19,9 @@ import { CASH, equalled, listingOf, takenOf, type Targets } from './rebalance.lo
 /** `d` is the last answer there is. `stale`: it is not for what is typed now, so nothing is worked out from it. `failed`: and there will be none, unless one asks again. */
 type Props = { d?: RebalanceAnswer; stale: boolean; failed: boolean; rows: number; targets: Targets; setTargets: (t: Targets) => void; fresh: number; setFresh: (v: number) => void; buyOnly: boolean; setBuyOnly: (on: boolean) => void };
 export function Inputs({ d, stale, failed, rows, targets, setTargets, fresh, setFresh, buyOnly, setBuyOnly }: Props) {
-  const { base } = useScope(), none = !Object.keys(targets).length;
-  const set = (id: string, v?: number) => { const { [id]: _, ...others } = targets; setTargets(v === undefined ? others : { ...targets, [id]: v }); };
+  const { base, p } = useScope(), none = !Object.keys(targets).length;
+  // It reads what is set now, so that it can stay the same for the rows that are not drawn again.
+  const set = useCallback((id: string, v?: number) => { const now = store.get<Targets>('targets.' + p, {}), { [id]: _, ...others } = now; store.set('targets.' + p, v === undefined ? others : { ...now, [id]: v }); }, [p]);
   return <Section title="Your targets" note="Your targets are kept in this browser, for each portfolio apart. A Thai DR counts as the company behind it, so you can trade either."
     control={<div className="flex flex-wrap gap-2"><Btn aria-disabled={stale} className={PRESS} onClick={() => { if (!stale) setTargets(equalled(d!.equal, targets)); }}>Equal weights</Btn><Btn disabled={none} className={PRESS} onClick={() => setTargets({})}>Back to today's weights</Btn></div>}>
     <p className="m-0 max-w-[70ch] text-body text-text">Set a target for the holdings you care about. The others share what is left, in proportion to what they are worth now.</p>
@@ -43,21 +46,26 @@ const HEAD = 'py-1.5 pl-4 text-right font-medium', CELL = 'h-11 whitespace-nowra
 const ROW = 'border-b border-line max-md:grid max-md:grid-cols-[auto_auto_minmax(0,1fr)] max-md:items-center max-md:gap-x-3 max-md:gap-y-1 max-md:py-3';
 const NAMED = 'text-left font-normal max-md:col-span-2', SMALL = 'text-[12px] text-dim md:hidden';
 
-function List({ d, targets, set }: { d: RebalanceAnswer; targets: Targets; set: (id: string, v?: number) => void }) {
-  const cash = useId();
+type SetTarget = (id: string, v?: number) => void;
+function List({ d, targets, set }: { d: RebalanceAnswer; targets: Targets; set: SetTarget }) {
+  const cash = useId(), [hidden] = useHidden();
   return <table aria-label="Your targets" className="w-full border-collapse text-table max-md:block">
     <thead className="max-md:hidden"><tr className="border-b border-line text-[12px] text-dim"><th scope="col" className="py-1.5 text-left font-medium">Holding</th><th scope="col" className={HEAD}>Value</th><th scope="col" className={HEAD}>Now</th><th scope="col" className={cx(HEAD, 'pr-28')}>Target</th><th scope="col" className={HEAD}>Gap</th></tr></thead>
-    <tbody className="max-md:block">{d.rows.map(r => <tr key={r.id} className={cx(ROW, 'cursor-pointer hover:bg-raised')}>
-      <th scope="row" className={NAMED}><Link to={holdingPath(listingOf(r))} data-holding={listingOf(r)} data-fig="F227" data-row={r.id} className="font-semibold text-ink no-underline hover:text-acc">{r.id}</Link></th>
-      <Now value={<Fig id="F228" v={r.value} as="money" row={r.id} />} share={<Fig id="F229" v={r.now} as="share1" row={r.id} />} />
-      <td className={TARGET}><Target v={r.target} fig="F230" row={r.id} name={`Target for ${r.id}`} typed={targets[r.id]} set={v => set(r.id, v)} /></td>
-      <Gap r={r} /></tr>)}</tbody>
+    <tbody className="max-md:block">{d.rows.map(r => <Row key={r.id} r={r} typed={targets[r.id]} set={set} hidden={hidden} />)}</tbody>
     {d.cash && <tfoot className="max-md:block"><tr className={ROW}>
       <th scope="row" className={NAMED}><label htmlFor={cash} className="font-semibold text-ink">Cash to keep</label></th>
       <Now {...cashNow(d.cash)} />
       <td className={TARGET}><Target id={cash} v={d.cash.target} fig="F343" name="Cash to keep (%)" typed={targets[CASH]} set={v => set(CASH, v)} /></td><td /></tr></tfoot>}
   </table>;
 }
+/** One holding. A key in the field of another one does not draw it again; hiding the amounts does (`hidden`). */
+const Row = memo(function Row({ r, typed, set }: { r: PlanRow; typed?: number; set: SetTarget; hidden: boolean }) {
+  return <tr className={cx(ROW, 'cursor-pointer hover:bg-raised')}>
+    <th scope="row" className={NAMED}><Link to={holdingPath(listingOf(r))} data-holding={listingOf(r)} data-fig="F227" data-row={r.id} className="font-semibold text-ink no-underline hover:text-acc">{r.id}</Link></th>
+    <Now value={<Fig id="F228" v={r.value} as="money" row={r.id} />} share={<Fig id="F229" v={r.now} as="share1" row={r.id} />} />
+    <td className={TARGET}><Target v={r.target} fig="F230" row={r.id} name={`Target for ${r.id}`} typed={typed} set={v => set(r.id, v)} /></td>
+    <Gap r={r} /></tr>;
+});
 const cashNow = ({ value, now }: PlanCash) => ({ value: <Fig id="F342" v={value} as="money" part="amount" />, share: <Fig id="F342" v={now} as="share1" part="pct" /> });
 const Now = ({ value, share }: { value: ReactNode; share: ReactNode }) => <><td className={CELL}><span className="text-ink">{value}</span></td><td className={CELL}>{share}<span className={SMALL}> now</span></td></>;
 const Gap = ({ r }: { r: PlanRow }) => <td className={CELL}><span className={SMALL}>gap </span><Fig id="F231" v={r.gap} as="points1" toned={false} row={r.id} /></td>;

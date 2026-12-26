@@ -15,6 +15,7 @@ import { dated, pct, told } from '../../../figures/format';
 import { MAIN, changeList, useLists, useUnsaved } from '../lists';
 import { useEngine } from './engine';
 
+const REST = 80;      // ms that the mouse or the focus rests on a row before its chart is read ahead
 const ROW = 'flex items-center border-l-2 hover:bg-raised/60', COLS = 'grid min-w-0 flex-1 grid-cols-[20px_minmax(0,1fr)_minmax(58px,auto)_54px] items-center gap-1.5 pl-2.5';
 const HEAD = 'flex min-h-9 items-center justify-between gap-3 px-3 pt-1 max-md:min-h-11', NAME = 'm-0 text-[13px] font-semibold text-ink', SIDE = 'grid h-8 w-7 flex-none place-items-center text-dim hover:text-ink max-md:h-11 max-md:w-11';
 
@@ -28,16 +29,17 @@ function Quote({ symbol, figs: [price, day], held }: { symbol: string; figs: [st
   </>;
 }
 const Row = ({ symbol, name, pick, quote, children, ...link }: { symbol: string; name: string; pick: () => void; quote: ReactNode; children: ReactNode; title?: string; 'data-fig'?: string; 'data-row'?: string }) => {
-  const on = symbol === E.state.symbol;
+  const on = symbol === E.state.symbol, timer = useRef(0);
+  const leave = () => clearTimeout(timer.current), rest = () => { leave(); timer.current = window.setTimeout(() => E.expectSymbol(symbol), REST); };
   return <div className={cx(ROW, on ? 'border-acc bg-raised/60' : 'border-transparent')}>
-    <Link {...link} to={chartPath(symbol)} onClick={pick} aria-current={on ? 'true' : undefined} className={cx(COLS, 'min-h-8 text-[13px] text-text no-underline -outline-offset-2! max-md:min-h-11')}><span aria-hidden="true"><Logo symbol={symbol} /></span><span className="truncate font-semibold text-ink">{name}</span>{quote}</Link>{children}</div>;
+    <Link {...link} to={chartPath(symbol)} onClick={pick} onFocus={rest} onBlur={leave} onPointerEnter={e => { if (e.pointerType === 'mouse') rest(); }} onPointerLeave={leave} aria-current={on ? 'true' : undefined} className={cx(COLS, 'min-h-8 text-[13px] text-text no-underline -outline-offset-2! max-md:min-h-11')}><span aria-hidden="true"><Logo symbol={symbol} /></span><span className="truncate font-semibold text-ink">{name}</span>{quote}</Link>{children}</div>;
 };
 
 /** What is held, line by line: the shares and their average cost, and where they are. */
 const held = (p: Position) => [`${E.fmtQty(p.qty)} held at an average cost of ${p.avg_cost.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${p.currency}`, p.brokers.join(', ') || 'Broker not recorded'];
 /** The same behind the gain, for a finger and for the keyboard, and what the gain is. */
 const Held = ({ p }: { p: Position }) => <div className="grid gap-1">{held(p).map((line, i) => <p key={i} className={cx('m-0', !i && 'text-ink')}>{line}</p>)}
-  <p className="m-0 text-dim">{p.gain == null ? E.state.quotes[p.symbol] === null ? `No price of ${shortName(p.ticker)} was found, so there is no gain.` : 'No gain: there is no quote in the currency of your cost.' : 'Gain: unrealized, in the holding’s own currency. Simple return on your average cost, all time.'}</p></div>;
+  <p className="m-0 text-dim">{p.gain === undefined ? 'The gain is still being worked out.' : p.gain === null ? E.state.quotes[p.symbol] === null ? `No price of ${shortName(p.ticker)} was found, so there is no gain.` : 'No gain: there is no quote in the currency of your cost.' : 'Gain: unrealized, in the holding’s own currency. Simple return on your average cost, all time.'}</p></div>;
 
 function Holdings({ pick }: { pick: () => void }) {
   const { holdings: H, unread } = E.state;

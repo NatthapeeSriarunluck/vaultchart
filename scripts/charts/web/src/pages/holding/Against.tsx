@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { finer } from '../../charts/scale';
 import { SeriesChart, type Drawn } from '../../charts/SeriesChart';
 import type { AgainstIndex, Figure as Value, HoldingAnswer } from '../../data/api';
+import { SOON } from '../../data/saved';
 import { Figure } from '../../ds/Figure';
 import { Fig, say } from '../../figures/Fig';
 import { dated, formats, write } from '../../figures/format';
@@ -27,13 +28,13 @@ export function Against({ a }: PartProps) {
 }
 
 function Finding({ a, total, index: { gain, ahead } }: { a: HoldingAnswer; total: Value; index: AgainstIndex }) {
-  const row = a.ticker, known = ahead.amount.value != null;
+  const row = a.ticker, known = ahead.amount.value != null, soon = ahead.amount.missing === SOON;
   return <Row3>
     <Figure id="F084" label="Total gain" v={total} as="gain" size="l" row={row} />
-    {known && <Figure id="F324" label="Gain of the same money in the S&P 500" v={gain} as="gain" toned={false} size="l" row={`${row}|${a.against.dates.at(-1)}`} bench="SPY"
+    {(known || soon) && <Figure id="F324" label="Gain of the same money in the S&P 500" v={gain} as="gain" toned={false} size="l" row={`${row}|${a.against.dates.at(-1)}`} bench="SPY"
       detail={<p className="m-0">Every purchase, sale and dividend received, on its own day, made in a fund that follows the S&P 500 (SPY). A sale that is larger than what is in the fund empties it.</p>} />}
     <Figure id="F332" label="The difference" v={ahead.amount} as="gain" toned={standing(ahead) !== 'level'} size="l" row={row} part="amount"
-      scope={known && <><b className="font-semibold text-ink">{standing(ahead)}</b>{ahead.pct.value != null && <> · <Fig id="F332" v={ahead.pct} as="pct1" toned={false} row={row} part="pct" /> of what you spent</>}</>} />
+      scope={soon ? '\u00a0' : known && <><b className="font-semibold text-ink">{standing(ahead)}</b>{ahead.pct.value != null && <> · <Fig id="F332" v={ahead.pct} as="pct1" toned={false} row={row} part="pct" /> of what you spent</>}</>} />
   </Row3>;
 }
 

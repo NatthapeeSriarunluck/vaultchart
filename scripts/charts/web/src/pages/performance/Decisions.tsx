@@ -7,6 +7,7 @@ import { useAnswer } from '../../data/client';
 import { PERIOD_ITEMS, PERIOD_NAME } from '../../data/periods';
 import { ScopeContext, useScope } from '../../data/scope';
 import { EmptyState } from '../../ds/EmptyState';
+import { Old } from '../../ds/Old';
 import { PAGE } from '../../ds/Section';
 import { Skeleton } from '../../ds/Skeleton';
 import { told } from '../../figures/format';
@@ -20,10 +21,10 @@ import { spanOf } from './decisions.logic';
 
 /** The answer is always about the Total, and its amounts keep the currency they came in until the next ones are here. */
 export function Decisions({ D }: PageProps) {
-  const { base, basis } = useScope(), { data: A, error, at } = useAnswer('/api/decisions', { base, basis }), shown = A?.base ?? base, scope = useMemo(() => ({ base: shown, basis, p: TOTAL }), [shown, basis]);
+  const { base, basis } = useScope(), { data: A, error, at, saved } = useAnswer('/api/decisions', { base, basis }), shown = A?.base ?? base, scope = useMemo(() => ({ base: shown, basis, p: TOTAL }), [shown, basis]);
   return <div className={cx(PAGE, 'gap-6')}><ScopeContext value={scope}>
     {error && (A ? <Late error={error} at={at} /> : <Failed error={error} />)}
-    {A ? <Decided A={A} D={D} /> : !error && <div aria-busy="true" className="grid gap-6"><Skeleton className="h-7.5 max-md:h-24" /><Skeleton className="h-73 max-md:hidden" />{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-10 max-md:h-16" />)}</div>}
+    {A ? <Old at={saved ? at : 0} late={!!error} className="grid grid-cols-[minmax(0,1fr)] gap-6"><Decided A={A} D={D} /></Old> : !error && <div aria-busy="true" className="grid gap-6"><Skeleton className="h-7.5 max-md:h-24" /><Skeleton className="h-73 max-md:hidden" />{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-10 max-md:h-16" />)}</div>}
   </ScopeContext></div>;
 }
 

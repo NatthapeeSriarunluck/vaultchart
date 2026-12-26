@@ -372,11 +372,145 @@ test.describe('with a thousand rows', () => {
   });
 });
 
-test('up to two hundred rows all of them are on the page', async ({ page }) => {
-  await answer<TradesAnswer>(page, '/api/trades', said => ({ ...said, rows: made(said).rows.slice(0, 200) }));
-  await open(page, PATH);
-  await expect(rows(page)).toHaveCount(200);
-  await expect(table(page)).not.toHaveAttribute('aria-rowcount', /./);
+test.describe('with two hundred rows', () => {
+  test.beforeEach(async ({ page }) => { await answer<TradesAnswer>(page, '/api/trades', said => { const { rows } = made(said); return { ...said, rows: rows.slice(0, 200).map((r, i) => i === 150 ? { ...r, broker: 'A broker with quite a long name' } : r) }; }); });
+  /** How many rows there are after each change from now on, and with how many different widths of the columns and heights of the table. */
+  const watch = (page: Page) => table(page).evaluate((el: HTMLTableElement) => {
+    const seen: { rows: number; size: string }[] = Object.assign(window, { seen: [] }).seen;
+    new MutationObserver(() => seen.push({ rows: el.tBodies[0].querySelectorAll('[data-key]').length, size: [el.offsetHeight, ...[...el.tHead!.rows[0].cells].map(th => Math.round(th.getBoundingClientRect().width))].join() })).observe(el.tBodies[0], { childList: true });
+  });
+  const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: { rows: number; size: string }[] }).seen);
+
+  test('all of them are on the page', async ({ page }) => {
+    await open(page, PATH);
+    await expect(rows(page)).toHaveCount(200);
+    await expect(rows(page).last()).toHaveAttribute('data-key', 'made-801');
+    await expect(table(page).locator('tbody tr[aria-hidden]')).toHaveCount(0);
+    await expect(table(page)).not.toHaveAttribute('aria-rowcount', /./);
+  });
+
+  for (const [width, to] of [[1440, 0], [1440, 3000], [1000, 0]]) test(`another order draws those in view first and the others right after, and nothing moves meanwhile (${width} px, at ${to})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, PATH);
+    await expect(rows(page)).toHaveCount(200);
+    await scroll(page, to);
+    await watch(page);
+    await heading(page, 'Quantity').getByRole('button').click();
+    await heading(page, 'Quantity').getByRole('button').click();
+    await expect.poll(async () => (await seen(page)).length).toBeGreaterThan(1);
+    await expect(rows(page)).toHaveCount(200);
+    const all = await seen(page);
+    expect(all[0].rows, 'only those in view at first').toBeLessThan(80);
+    const drawing = new Set(all.filter(s => s.rows < 200).map(s => s.size)), [before, after] = [[...drawing][0], all.at(-1)!.size].map(size => size.split(',').map(Number));
+    expect(drawing.size, 'one height, and one width of each column').toBe(1);
+    after.forEach((px, i) => expect(Math.abs(px - before[i]), 'then only as much as the arrow in the heading takes, also when the widest cell came last').toBeLessThan(15));
+    expect(Math.abs(await page.evaluate(() => scrollY) - to), 'a click brings a heading that sticks a few px nearer').toBeLessThan(20);
+    const listed = (await keys(page)).map(number), traded = listed.filter(n => n % 7);
+    expect(traded, 'the smallest first').toEqual([...traded].sort((a, b) => a - b));
+    expect(listed.slice(traded.length).every(n => n % 7 === 0), 'and those without one last').toBe(true);
+  });
+
+  test('hiding the amounts hides them in every row, also in those that were drawn before', async ({ page }) => {
+    await open(page, PATH);
+    await expect(rows(page)).toHaveCount(200);
+    await page.keyboard.press('.');
+    await expect(figure(table(page), 'F240').first()).toHaveText('•••••');
+    expect(new Set(await figure(table(page), 'F240').allInnerTexts())).toEqual(new Set(['•••••']));
+    await heading(page, 'Amount').getByRole('button').click();
+    await expect(heading(page, 'Amount')).toHaveAttribute('aria-sort', 'descending');
+    await expect(rows(page)).toHaveCount(200);
+    expect(new Set(await figure(table(page), 'F240').allInnerTexts())).toEqual(new Set(['•••••']));
+  });
+
+  test('newer figures take no row away', async ({ page }) => {
+    await open(page, PATH);
+    await expect(rows(page)).toHaveCount(200);
+    await watch(page);
+    const read = page.waitForResponse(r => new URL(r.url()).pathname === '/api/trades');
+    await page.getByRole('banner').getByRole('button', { name: 'Read the Sheet again' }).click();
+    await read;
+    await shown(page);
+    expect((await seen(page)).map(s => s.rows).filter(n => n < 200)).toEqual([]);
+  });
+});
+
+test.describe('on a phone with fifty cards', () => {
+  test.beforeEach(async ({ page }) => {
+    await answer<TradesAnswer>(page, '/api/trades', said => ({ ...said, rows: made(said).rows.slice(0, 50) }));
+    await page.setViewportSize(PHONE);
+  });
+  type Look = { cards: number; high: number; first: string; hole: boolean };
+  /** What stands there at each picture from now on, until it is asked for. */
+  const watch = (page: Page) => page.evaluate(() => {
+    const looks: Look[] = Object.assign(window, { looks: [] }).looks;
+    const look = () => {
+      const all = [...document.querySelectorAll<HTMLElement>('table[aria-label="Transactions"] tbody tr')], seen = all.filter(row => { const { top, bottom } = row.getBoundingClientRect(); return bottom > 0 && top < innerHeight; });
+      if (all.length) looks.push({ cards: all.filter(row => row.dataset.key).length, high: document.documentElement.scrollHeight, first: seen.find(row => row.dataset.key)?.dataset.key ?? '', hole: seen.some(row => row.ariaHidden) });
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const looks = (page: Page) => page.evaluate(() => (window as unknown as { looks: Look[] }).looks);
+
+  test('those in view are drawn first and the others right after, with no hole in sight', async ({ page }) => {
+    await open(page, HEALTH);
+    await watch(page);
+    await page.getByRole('navigation').getByRole('link', { name: 'Transactions' }).click();
+    await expect(rows(page)).toHaveCount(50);
+    const all = await looks(page);
+    expect(all[0].cards, 'only those in view at first').toBeLessThan(30);
+    expect(all.filter(l => l.hole)).toEqual([]);
+    await expect(table(page).locator('tbody tr[aria-hidden]')).toHaveCount(0);
+    await expect(table(page)).not.toHaveAttribute('aria-rowcount', /./);
+  });
+
+  test('a page that is opened again is as tall as it was from its first picture on', async ({ page }) => {
+    await open(page, PATH);
+    await expect(rows(page)).toHaveCount(50);
+    const high = await page.evaluate(() => document.documentElement.scrollHeight), to = (name: string) => page.getByRole('navigation').getByRole('link', { name }).click();
+    await to('Data health');
+    await expect(table(page)).toHaveCount(0);
+    await watch(page);
+    await to('Transactions');
+    await expect(rows(page)).toHaveCount(50);
+    const all = await looks(page);
+    expect(all[0].cards, 'it is drawn in parts here as well').toBeLessThan(30);
+    expect([...new Set(all.map(l => l.high))].filter(other => Math.abs(other - high) > 1), `as tall as ${high}`).toEqual([]);
+  });
+
+  test('scrolled at once to its end, the last card stands there', async ({ page }) => {
+    await open(page, HEALTH);
+    await page.getByRole('navigation').getByRole('link', { name: 'Transactions' }).click();
+    await expect(rows(page).first()).toBeVisible();
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await expect(rows(page)).toHaveCount(50);
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await expect(rows(page).last()).toBeInViewport();
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+  });
+
+  test('another order is that of all of them, and hidden amounts are hidden in every card', async ({ page }) => {
+    await open(page, PATH);
+    await expect(rows(page)).toHaveCount(50);
+    await page.getByRole('combobox', { name: 'Order' }).selectOption({ label: 'Quantity' });
+    await page.keyboard.press('Escape');
+    await expect(rows(page)).toHaveCount(50);
+    const traded = (await keys(page)).map(number).filter(n => n % 7);
+    expect(traded).toEqual([...traded].sort((a, b) => b - a));
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press('.');
+    await expect(figure(table(page), 'F240').first()).toHaveText(DOTS);
+    expect(new Set(await figure(table(page), 'F240').allInnerTexts())).toEqual(new Set([DOTS]));
+  });
+});
+
+test('on a computer eighty rows without set widths of the columns are drawn at once', async ({ page }) => {
+  await page.route(url => url.pathname === '/api/lots', async route => { const real = await route.fetch(), said = await real.json(); await route.fulfill({ response: real, json: { ...said, lots: Array.from({ length: 80 }, (_, i) => ({ ...said.lots[i % said.lots.length], id: `made-${i}` })) } }); });
+  await open(page, '/performance');
+  await page.evaluate(() => { const seen: number[] = Object.assign(window, { seen: [] }).seen; new MutationObserver(() => { const there = document.querySelectorAll('table[aria-label="Every purchase"] tbody tr').length; if (there) seen.push(there); }).observe(document.body, { childList: true, subtree: true }); });
+  await page.getByRole('navigation').getByRole('link', { name: 'Purchases' }).click();
+  await expect(page.getByRole('table', { name: 'Every purchase' }).locator('tbody tr')).toHaveCount(80);
+  expect(new Set(await page.evaluate(() => (window as unknown as { seen: number[] }).seen))).toEqual(new Set([80]));
 });
 
 // ----- data health -----

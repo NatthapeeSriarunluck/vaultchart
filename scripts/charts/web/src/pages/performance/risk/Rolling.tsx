@@ -28,6 +28,6 @@ export function Rolling({ period, bare }: { period: Period; bare: boolean }) {
   const [kind, setKind] = useChoice<Kind>('view'), fall = kind === 'investments_fall';
   return <Section title="Over time" control={<Seg label="Chart" items={KINDS} value={kind} onChange={setKind} />} note={fall ? `How far the investments stood below their highest point since the start of the period, day by day: ${PERIOD_NAME[period].toLowerCase()}. Money put in or taken out is no part of it.`
     : `Each day stands for the thirty days before it, so the line swings far more than the figure of a whole period does.${kind === 'beta' ? '' : ' It is written as for a year.'}`}>
-    <SeriesPlot kind={kind} period={period} fig="F183" {...LOOKS[kind]} className={bare && !fall ? 'h-28' : undefined} />
+    <SeriesPlot kind={kind} period={period} others={bare ? [] : KINDS.map(([kind]) => ({ kind }))} fig="F183" {...LOOKS[kind]} className={bare && !fall ? 'h-28' : undefined} />
   </Section>;
 }

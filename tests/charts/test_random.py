@@ -1,10 +1,12 @@
 """The app and the reference script (fixtures/expected.py), written apart from each other, on ledgers made up at random."""
+import copy
 import random
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 import pytest
 
-from scripts.charts import holdings, look, year
+from scripts.charts import answers, holdings, look, measures, year
 from scripts.charts.answers import Desk, grid_answer, lots_answer, portfolio_answer, series_answer, trades_answer
 
 from . import figures
@@ -103,3 +105,97 @@ def disagreements(folder, seed):
 @pytest.mark.parametrize("seed", range(24))
 def test_two_programs_give_the_same_figures(tmp_path, seed):
     assert disagreements(tmp_path, seed)[:5] == []
+
+
+# ---------- the money-weighted chart keeps its earlier days ----------
+def edited(desk, r):
+    """The next refresh: usually only a newest price, else something that rewrites days gone by."""
+    trades, hist, today = copy.deepcopy(desk.trades), copy.deepcopy(desk.hist), desk.today
+    what, ticker = r.choice(("price", "price", "price", "day", "old price", "old rate", "new trade", "changed trade", "deleted trade", "split", "nothing")), r.choice(list(LEVELS))
+    if what in ("price", "old price", "old rate"):
+        closes = hist["THB=X" if what == "old rate" else ticker]["closes"]
+        closes[max(closes) if what == "price" else r.choice(list(closes))] *= 1 + r.gauss(0, 0.02)
+    elif what == "day":
+        today = (date.fromisoformat(today) + timedelta(days=1)).isoformat()
+        for h in hist.values():
+            h["closes"][today] = h["closes"][max(h["closes"])] * (1 + r.gauss(0, 0.02))
+    elif what == "split":
+        hist[r.choice(list(PLACED))]["splits"] = [(r.choice(trades)["date"], 2.0)]
+    elif what == "deleted trade" and sum(t["action"] == "BUY" for t in trades) > 1:
+        trades.pop(r.randrange(len(trades)))
+    elif what == "changed trade":
+        t = r.choice(trades)
+        t.update({k: t[k] * r.choice((0.5, 1.001, 3)) for k in ("qty", "price", "amount") if t.get(k)})
+    elif what == "new trade" and any(t["action"] in ("BUY", "SELL") for t in trades):
+        t = dict(r.choice([t for t in trades if t["action"] in ("BUY", "SELL")]), action="BUY", qty=r.uniform(0.1, 9), date=r.choice(list(hist["SPY"]["closes"])))
+        trades = sorted([*trades, t], key=lambda t: t["date"])
+    return Desk(trades, hist, today, desk.placed, desk.order)
+
+
+def from_nothing(v, who):
+    """The same line with nothing kept: one rate after the other, each started from the one before."""
+    price, track, out, last = v.book.prices(who) if who != "me" else None, v.me if who == "me" else v.index(who), [], 0.0
+    for i in range(v.end + 1):
+        rate = None if track is None or price and not price[i] else track.money(measures.Span("ALL", -1, i), last)
+        last = last if rate is None else rate
+        out.append(rate)
+    return out
+
+
+def bits(values):
+    return [None if x is None else x.hex() for x in values]
+
+
+def lines_of(desk, base, basis, name):
+    try:
+        v = desk.view(base, basis, name)
+    except LookupError:
+        return []
+    return [(bits(line["values"]), bits(from_nothing(v, line["id"]))) for line in series_answer(v, "return", "ALL", "money", ("SPY", "QQQ"))["lines"]]
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_money_weighted_chart_is_bit_for_bit_what_it_is_from_nothing_whatever_changed(seed):
+    r, desk = random.Random(f"edits {seed}"), the_app(*made_up(seed))
+    for _ in range(12):
+        for base, basis, name in r.sample([(a, b, c) for a in ("THB", "USD") for b in ("average", "fifo") for c in ("Total", *desk.order)], 3):
+            for kept, whole in lines_of(desk, base, basis, name):
+                assert kept == whole
+        desk = edited(desk, r)
+
+
+def test_two_refreshes_at_once_do_not_mix_their_money_weighted_charts():
+    r, first = random.Random(1), the_app(*made_up(3))
+    desks = [first, *(edited(first, r) for _ in range(7))]
+    with ThreadPoolExecutor(8) as pool:
+        for lines in pool.map(lambda i: lines_of(Desk(desks[i % 8].trades, desks[i % 8].hist, desks[i % 8].today, first.placed, first.order), "THB", "average", "Total"), range(48)):
+            assert all(kept == whole for kept, whole in lines)
+
+
+def test_a_new_price_works_out_the_newest_money_weighted_day_alone(monkeypatch):
+    answers.last_rates.cache_clear()
+    desk, solved, rate = the_app(*made_up(3)), [], measures.money_rate
+    monkeypatch.setattr(measures, "money_rate", lambda *a: solved.append(a) or rate(*a))
+    chart = lambda d: series_answer(d.view("THB", "average"), "return", "ALL", "money")["lines"]
+    before, days = chart(desk), len(solved)
+    hist = copy.deepcopy(desk.hist)
+    for h in hist.values():
+        h["closes"][max(h["closes"])] *= 1.01
+    after = chart(Desk(desk.trades, hist, desk.today, desk.placed, desk.order))
+    assert days > 60 and len(solved) - days <= len(after)          # one day of each line
+    assert [x["values"][:-1] for x in after] == [x["values"][:-1] for x in before] and after[0]["values"][-1] != before[0]["values"][-1]
+
+
+def test_only_so_many_money_weighted_lines_are_kept():
+    for i in range(100):
+        answers.last_rates("THB", f"Portfolio {i}", "me")
+    assert answers.last_rates.cache_info().currsize <= 32
+
+
+def test_a_stretch_counts_the_money_moved_after_its_start_up_to_its_end():
+    r = random.Random(5)
+    flow = [r.choice((0.0, 0.0, r.uniform(-900, 900))) for _ in range(40)]
+    track = measures.Track([1.0] * 40, flow, [])
+    for start in range(-1, 40):
+        for end in range(max(start, 0), 40):
+            assert repr(track.added(measures.Span("", start, end))) == repr(sum(f for i, f in enumerate(flow) if f and start < i <= end))

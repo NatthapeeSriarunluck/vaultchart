@@ -4,8 +4,10 @@ A Desk holds one refresh of the data: ledger, prices, portfolio names, models. E
 once for a Desk and kept, so a second request is served from memory. No network here: __main__.py fills the Desk.
 """
 from collections import defaultdict
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from functools import lru_cache
 from threading import RLock
 
 from . import insights, measures
@@ -110,8 +112,12 @@ class Desk:
             book = replay(trades, self.market(base), basis)
             if not book:
                 raise LookupError(f"There are no trades in {name}.")
-            return View(self, book, name)
-        return self.keep(("view", base, basis, name), work)
+            return View(book, name)
+        # What is kept does not know its Desk; only the copy a request gets does. Kept with it, the two would hold on to each other,
+        # and every Desk that a new reading replaced would stay in memory until Python next looks for such circles.
+        view = copy(self.keep(("view", base, basis, name), work))
+        view.desk = self
+        return view
 
     def answer(self, route, view, *extra):
         """An answer, worked out on the first request."""
@@ -120,10 +126,10 @@ class Desk:
 
 
 class View:
-    """A Book with what several answers need from it, each worked out once."""
+    """A Book with what several answers need from it, each worked out once. Desk.view() adds the Desk it is of, as `desk`."""
 
-    def __init__(self, desk, book, name):
-        self.desk, self.book, self.name = desk, book, name
+    def __init__(self, book, name):
+        self.book, self.name = book, name
         self.me = measures.Track(book.value, book.flow, book.level, busy=book.busy, lost=book.lost)
         self.end = len(book.dates) - 1
         self.all = Span("ALL", -1, self.end)
@@ -751,10 +757,35 @@ def series_answer(v, kind, period, method, indexes=(SPY,), ticker=""):
     return {**out, "dates": b.dates[first:]}
 
 
+@lru_cache(maxsize=32)
+def last_rates(base, portfolio, who):
+    """The place of one line of the money-weighted chart of the whole history: what it was last worked out from, and its rates.
+    It outlives the Desk. The key only finds the place: whether a rate still holds is told from the amounts themselves."""
+    return {"line": ((), (), ())}
+
+
+def money_run(track, price, place):
+    """The money-weighted return from nothing to each day. A day's rate follows from the values and the money moves up to that day, and nothing else.
+    So the days before the first one that differs from last time keep theirs, and after a refresh that is all but the newest."""
+    worth = [x if p else None for x, p in zip(track.value, price)] if price else track.value         # None: no price yet, so no rate
+    was_worth, was_flow, rates = place["line"]
+    same = next((i for i, (now, then) in enumerate(zip(zip(worth, track.flow), zip(was_worth, was_flow))) if now != then), min(len(worth), len(rates)))
+    out = list(rates[:same])
+    last = next((r for r in reversed(out) if r is not None), 0.0)
+    for i in range(same, len(worth)):
+        rate = track.money(Span("ALL", -1, i), last) if worth[i] is not None else None
+        last = rate if rate is not None else last
+        out.append(rate)
+    place["line"] = worth, track.flow, tuple(out)            # all three at once: another request may be reading it
+    return out
+
+
 def run(v, who, s, method, first):
     """The return since the start of a Span, for each day from `first` on. The start date itself is zero."""
     price = v.book.prices(who) if who != "me" else None
     track = v.me if who == "me" else measures.Track(price, [], price, price[0] or 0.0) if method == "time" else v.index(who)
+    if method == "money" and s.start < 0 and track is not None:
+        return money_run(track, price, last_rates(v.book.base, v.name, who))
     out, last = [], 0.0
     for i in range(first, v.end + 1):
         part = Span(s.id, s.start, i)

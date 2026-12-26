@@ -30,6 +30,8 @@ dialog::backdrop { background: #0009; }
 .up { color: var(--color-up); }
 .down { color: var(--color-down); }
 .vc-est { color: var(--color-text); text-decoration: underline dotted 1px; text-underline-offset: .22em; }      /* an estimate */
+.vc-soon { display: inline-block; min-width: 5ch; border-radius: 4px; background: var(--color-raised); color: transparent; }      /* a figure of an earlier visit that moves with prices: its place, and no value */
+[data-old=late] .vc-soon { background: none; color: var(--color-dim); }      /* newer ones did not come: a dash */
 /* A large figure is `--most`, or smaller where it would not fit: `--n` is how wide it is in em of its own size (ds/Figure.tsx). */
 .vc-fit { container-type: inline-size; }
 .vc-fit > * { display: flex; align-items: center; height: 100%; font-size: min(var(--most), 100cqi / var(--n)); }

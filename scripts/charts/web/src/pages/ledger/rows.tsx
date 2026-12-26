@@ -1,4 +1,5 @@
 // The columns of the transactions: what the app made of each row, or that with what stands in the Sheet under it; and the rows of the Sheet that gave none.
+import { SOON } from '../../data/saved';
 import type { ReactNode } from 'react';
 import { Link } from '../../app/place';
 import { holdingPath } from '../../app/routes';
@@ -10,23 +11,25 @@ import { Popover } from '../../ds/Popover';
 import type { Col } from '../../ds/Table';
 import { cx } from '../../ds/cx';
 import { Price, mark, marks } from '../../figures/Fig';
-import { dated, told } from '../../figures/format';
+import { dated, grouped, told } from '../../figures/format';
 import { Shares } from '../holding/Lines';
 import { SIDES, WORKED_OUT, other, traded, typed } from './typed';
 
 const Added = () => <Popover label="Why the Sheet has no such row" className="-my-1 max-md:-my-3" content="The Sheet has no such row: the app adds a deposit or withdrawal so that cash fits.">
   <span className="whitespace-nowrap rounded-control border border-line px-1.5 text-[12px]/4 text-text">{WORKED_OUT}</span></Popover>;
 /** The price of a fund has four decimals, and a typing mistake may be in any of them. */
-const Paid = ({ v, r }: { v: number; r: TradeRow }) => <span className="text-ink"><span {...mark('F238', 'price', v, { row: r.id })}>{v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</span><span className="ml-1 text-[12px] text-dim">{r.currency}</span></span>;
+const Paid = ({ v, r }: { v: number; r: TradeRow }) => <span className="text-ink"><span {...mark('F238', 'price', v, { row: r.id })}>{grouped(v, 2, 4)}</span><span className="ml-1 text-[12px] text-dim">{r.currency}</span></span>;
 /** Where nothing was typed the fee is not known: a dash, which keeps its marks. */
 const Fee = ({ v, r }: { v: Value; r: TradeRow }) => v.value || r.sheet?.cells.Commission ? <span className={v.value ? 'text-ink' : 'text-text'}><Price id="F239" v={v} as="charge" ccy={r.currency} row={r.id} /></span> : <span {...marks('F239', v, 'charge', { row: r.id })} className="text-dim">—</span>;
-const Amount = ({ r }: { r: TradeRow }) => r.amount.value != null ? <FigureCell top={{ id: 'F240', v: r.amount, as: 'money', row: r.id }} />
+/** Whether it counts. One whose amount is being read does. */
+const counts = ({ amount }: TradeRow) => amount.value != null || amount.missing === SOON;
+const Amount = ({ r }: { r: TradeRow }) => counts(r) ? <FigureCell top={{ id: 'F240', v: r.amount, as: 'money', row: r.id }} />
   : <Popover label="Why it is not counted" className="max-md:-my-3" content={r.amount.withheld ?? r.amount.missing}><span {...marks('F240', r.amount, 'money', { row: r.id })} className="text-dim">not counted</span></Popover>;
 
 /** What was sold but never bought has no page to lead to; a click on its row opens its chart. */
 const Ticker = ({ r }: { r: TradeRow }) => {
   const name = { 'data-fig': 'F235', 'data-row': r.id, 'data-holding': r.ticker }, look = 'min-w-0 truncate font-semibold text-ink';
-  return <span className="flex items-center gap-2"><Logo symbol={r.ticker} size={18} />{r.amount.value == null ? <span {...name} className={look}>{shortName(r.ticker)}</span> : <Link to={holdingPath(r.ticker)} {...name} className={cx(look, 'no-underline hover:text-acc')}>{shortName(r.ticker)}</Link>}</span>;
+  return <span className="flex items-center gap-2"><Logo symbol={r.ticker} size={18} />{!counts(r) ? <span {...name} className={look}>{shortName(r.ticker)}</span> : <Link to={holdingPath(r.ticker)} {...name} className={cx(look, 'no-underline hover:text-acc')}>{shortName(r.ticker)}</Link>}</span>;
 };
 
 /** One thing that the app read, in the words of the page. */

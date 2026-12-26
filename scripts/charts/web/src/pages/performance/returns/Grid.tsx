@@ -7,6 +7,7 @@ import { useSize } from '../../../charts/size';
 import { reach, strength, tint } from '../../../charts/tint';
 import type { Figure, GridAnswer, GridRow, Index } from '../../../data/api';
 import { useScope, useScoped } from '../../../data/scope';
+import { Old } from '../../../ds/Old';
 import { Popover } from '../../../ds/Popover';
 import { Section } from '../../../ds/Section';
 import { PINNED, Strip } from '../../../ds/Strip';
@@ -28,7 +29,7 @@ type Shows = { month: string; year: string; v: (r: GridRow) => Figure | null | u
 
 export function Grid({ main, I, method }: ReturnsPart) {
   const { base } = useScope(), [view, setView] = useChoice<View>('cols'), [size] = useChoice('by'), index: Index | undefined = I.named[0], bench = index && index.id !== 'SPY' ? index.id : undefined;
-  const { data: grid, at, error, waiting } = useScoped('/api/grid', { bm: I.bm }), way = methodName(method), busy = waiting || !grid || I.waiting, share = (top: number) => write(top, 'share0', base);
+  const { data: grid, at, error, waiting, saved } = useScoped('/api/grid', { bm: I.bm }), way = methodName(method), busy = waiting || !grid || I.waiting, share = (top: number) => write(top, 'share0', base);
   const shows: Record<Exclude<View, 'bars'>, Shows> = {
     returns: { month: 'F158', year: 'F158', v: r => r.returns[method], as: 'pct1', total: 'pct1', end: share, at: { method }, under: index && { id: 'F159', name: index.name, v: r => r.index[index.id]?.[method], at: { method, bench } } },
     gap: { month: 'F160', year: 'F160', v: r => index && r.gap[index.id]?.[method], as: 'points1', total: 'points1', end: top => share(top).replace('%', ' pp'), at: { method, bench } },
@@ -40,7 +41,7 @@ export function Grid({ main, I, method }: ReturnsPart) {
   return <Section title={`${view === 'bars' ? { quarters: 'Quarter', years: 'Year' }[size] ?? 'Month' : 'Month'} by ${view === 'bars' ? { quarters: 'quarter', years: 'year' }[size] ?? 'month' : 'month'}`} scope={scope} control={<Seg label="Show" items={VIEWS} value={view} onChange={setView} />} note={note}>
     {grid && error && <div className="mb-3"><Late error={error} at={at} /></div>}
     {!grid && error ? <Failed error={error} /> : view === 'gap' && !index && !I.waiting ? <p className="m-0 text-body text-text">Choose a benchmark at the top of the page to see the difference from it.</p>
-      : <div aria-busy={busy}>{view === 'bars' ? <Bars grid={grid} method={method} me={whose(main)} index={index} /> : <Tiles grid={grid} span={[main.first_trade, main.as_of]} years={grid ? grid.years.map(y => y.id).toReversed() : yearsOf(main.first_trade, main.as_of)} name={`${VIEWS.find(([id]) => id === view)![1]}, month by month`} {...shows[view]} />}</div>}
+      : <Old at={saved && grid ? at : 0} late={!!error}><div aria-busy={busy}>{view === 'bars' ? <Bars grid={grid} method={method} me={whose(main)} index={index} /> : <Tiles grid={grid} span={[main.first_trade, main.as_of]} years={grid ? grid.years.map(y => y.id).toReversed() : yearsOf(main.first_trade, main.as_of)} name={`${VIEWS.find(([id]) => id === view)![1]}, month by month`} {...shows[view]} />}</div></Old>}
   </Section>;
 }
 

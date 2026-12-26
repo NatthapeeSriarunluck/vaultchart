@@ -5,8 +5,8 @@ import { PERIODS } from '../data/periods';
 /** r: period, m: return method, bm: indexes shown, by: grouping, or the length of a bar on Returns, view: chart, list, or what is measured, cols: column set, or what the month grid shows, sort: "-value" is value, largest first, path: the group that is open, of: the holding a chart is about, list: watchlist, i: chart interval, slide: the page of the Year in review. */
 export type Param = 'r' | 'm' | 'bm' | 'by' | 'view' | 'cols' | 'sort' | 'path' | 'of' | 'list' | 'i' | 'slide';
 /** `key`: where this browser keeps the last one used; without one it is not kept. `usual`: what it is before that. An empty one is left out of the address. `fits`: what it may be, when that is not a list.
- *  `idle`: the view of the page that has no use for it. */
-export type Choice = { key?: string; usual: string; offered?: readonly string[]; fits?: RegExp; idle?: string };
+ *  `idle`: the views of the page that have no use for it. */
+export type Choice = { key?: string; usual: string; offered?: readonly string[]; fits?: RegExp; idle?: readonly string[] };
 export type Page = {
   id: string; path: string; tab: string; title: string; choices: Partial<Record<Param, Choice>>;
   /** It covers every portfolio, whichever one is chosen. */
@@ -35,7 +35,7 @@ export const SECTIONS: Section[] = [
     page('every', '/reviews/all', 'Every holding', { view: one('last.reviews.view', 'rows', 'claims'), sort: sort('reviews') }, EVERY),
     page('calendar', '/reviews/calendar', 'Calendar', {}, EVERY)] },
   { name: 'Holdings', key: 'KeyO', pages: [
-    page('holdings', '/holdings', 'Table', { view: one('last.holdings.view', 'table', 'bars', 'map'), r: { key: 'last.home.bars', usual: '1D', offered: ['1D', ...PERIODS], idle: 'table' },
+    page('holdings', '/holdings', 'Table', { view: one('last.holdings.view', 'table', 'bars', 'map', 'pie'), r: { key: 'last.home.bars', usual: '1D', offered: ['1D', ...PERIODS], idle: ['table', 'pie'] },
       cols: one('last.holdings.cols', 'overview', 'cost', 'gain', 'price', 'detail', 'valuation'), sort: sort('holdings') }, { title: 'Holdings' }),
     page('allocation', '/holdings/allocation', 'Allocation', { view: one('last.allocation.view', 'value', 'cost', 'gain', 'loss'), by: one('last.allocation.by', 'sector', 'holding', 'industry', 'country', 'kind', 'currency', 'broker'), path: PASSING }),
     page('closed', '/holdings/closed', 'Closed', { sort: sort('closed') }, { title: 'Closed holdings' })] },
@@ -80,7 +80,7 @@ export const holdingPath = (ticker: string) => `${HOLDING.path}/${encodeURICompo
 /** The periods to choose from on a page, with the view its address says. */
 export function periodsAt(page: Page | undefined, search: string): readonly string[] {
   const { offered = [], idle } = page?.choices.r ?? {};
-  return idle && new URLSearchParams(search).get('view') === idle ? [] : offered;
+  return idle?.includes(new URLSearchParams(search).get('view') ?? '') ? [] : offered;
 }
 
 const plain = (path: string) => path.replace(/\/+$/, '') || '/';

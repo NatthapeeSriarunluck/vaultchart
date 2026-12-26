@@ -9,7 +9,8 @@ import { dated } from '../../figures/format';
 import { shortName } from '../../data/names';
 import { BTN } from '../../ds/Button';
 import { cx } from '../../ds/cx';
-import { Csv, type PageProps } from '../parts';
+import { Csv } from '../Csv';
+import type { PageProps } from '../parts';
 import { Who } from './Who';
 
 const count = (n: number) => `${n} ${n === 1 ? 'holding' : 'holdings'}`;
