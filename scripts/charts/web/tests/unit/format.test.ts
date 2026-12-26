@@ -1,6 +1,6 @@
 // How a number of shares, or an amount beside its currency, is written.
 import { afterEach, expect, test } from 'vitest';
-import { DOTS, amount, hideAmounts } from '../../src/figures/format';
+import { DOTS, amount, formats, hideAmounts } from '../../src/figures/format';
 
 afterEach(() => hideAmounts(false));
 
@@ -12,4 +12,8 @@ test('it keeps its decimals at any size, so that 3,055.75 units are not 3,056', 
 test('it is dots while amounts are hidden', () => {
   hideAmounts(true);
   expect(amount(3055.75)).toBe(DOTS);
+});
+
+test('an amount in short takes the next unit when it rounds up to it', () => {
+  expect([999, 999.6, 999_400, 999_600, 1_000_000, 999_600_000].map(v => formats('USD').compact(v))).toEqual(['$999', '$1.0K', '$999K', '$1.0M', '$1.0M', '$1.0B']);
 });

@@ -38,7 +38,7 @@ export function LookThrough() {
       <b className="font-semibold text-ink">{shortName(f.ticker)}</b> <Fig id="F391" v={f.value} as="money" row={f.ticker} className="text-ink" /><br /><Source f={f} /></li>)}</ul>
     <Table name={TITLE} cols={COLS} rows={A.rows} rowKey={r => r.id} usual="-amount" opens={r => r.ticker ?? false} />
     <ul className="m-0 list-none p-0 text-table text-text">
-      <Rest row="Others" says={`${A.others?.count} more companies`} x={A.others} />
+      <Rest row="Others" says={`${A.others?.count} more ${A.others?.count === 1 ? 'company' : 'companies'}`} x={A.others} />
       <Rest row="Not named" says="Not named by the lists, cash of the funds with it" x={A.unnamed} /></ul>
   </Section>;
 }

@@ -8,7 +8,7 @@ import { MONTHS, dated, day } from '../../figures/format';
 import { shortName } from '../../data/names';
 import { Btn } from '../../ds/Button';
 import { cx } from '../../ds/cx';
-import { rowsOf, type Row } from './decisions.logic';
+import { borderOn, rowsOf, type Row } from './decisions.logic';
 import { LaneMark, NoMemo, laneName } from './lanes';
 
 const AT_ONCE = 100;
@@ -26,7 +26,7 @@ export function DecisionList({ items, begins, shown }: { items: Decision[]; begi
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: 'center' });
   }, [shown]);
-  const page = items.slice(from, from + AT_ONCE), ends = from + AT_ONCE >= items.length, border = begins && (page[0]?.date >= begins && (ends || page.at(-1)!.date < begins)) ? begins : undefined;
+  const page = items.slice(from, from + AT_ONCE), ends = from + AT_ONCE >= items.length, border = borderOn(page, items[from + AT_ONCE], begins);
   return <div data-main>
     <table aria-label="Decisions, the newest first" className="w-full table-fixed border-collapse text-table max-md:block">
       <thead className="max-md:hidden"><tr className="border-b border-line text-[12px] text-dim">{COLS.map(([name, look]) => <th key={name} scope="col" className={cx('py-2 text-left font-medium', look)}>{name}</th>)}</tr></thead>

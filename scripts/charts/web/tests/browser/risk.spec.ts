@@ -121,7 +121,7 @@ test('every portfolio has its own figures', async ({ page }) => {
 
 for (const look of ['dark', 'light'] as const) test.describe(look, () => {
   test.use({ look });
-  test('with a short history, where nearly everything is withheld, the page is still whole', async ({ page }) => {
+  test(`with a short history, where nearly everything is withheld, the page is still whole, in the ${look} look`, async ({ page }) => {
     await open(page, '/performance/risk?r=ALL&view=volatility', SHORT);
     await expect(part(page, 'Over time')).toContainText('Needs at least 181 days of history.');
     await expect(part(page, 'Pain').locator('[data-fig="F174"]').first()).toHaveText(/^−[\d.]+%$/);

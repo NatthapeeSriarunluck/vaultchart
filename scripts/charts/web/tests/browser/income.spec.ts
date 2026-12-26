@@ -260,7 +260,7 @@ test('on a phone the grid of months scrolls by itself, and the holdings are card
 
 for (const look of ['dark', 'light'] as const) test.describe(look, () => {
   test.use({ look });
-  test('with a short history and one payment to come the page is whole', async ({ page }) => {
+  test(`with a short history and one payment to come the page is whole, in the ${look} look`, async ({ page }) => {
     await given(page, income => {
       if (!income.calendar.length) return income;      // of a portfolio without any
       const { date, ticker, amount } = income.calendar.at(-1)!, month = date.slice(0, 7), only = (all: IncomeBar[]) => all.slice(-1).map(b => ({ ...b, projected: amount }));

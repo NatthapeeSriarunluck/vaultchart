@@ -328,7 +328,7 @@ const INDICATORS = (() => {
     cci: osc('Commodity Channel Index', 'CCI', LEN(20), [['CCI', '#5aa9e6']],
       (s, p, k) => {
         const m = T.sma(s.hlc3, p.len), d = T.meandev(s.hlc3, p.len);
-        return { plots: [{ label: 'CCI', data: s.hlc3.map((v, i) => d[i] === 0 ? 0 : (v - m[i]) / (0.015 * d[i])), color: k[0] }], levels: band(-100, 100) };
+        return { plots: [{ label: 'CCI', data: s.hlc3.map((v, i) => d[i] <= 1e-9 * Math.abs(m[i]) ? 0 : (v - m[i]) / (0.015 * d[i])), color: k[0] }], levels: band(-100, 100) };
       }),
     obv: osc('On-Balance Volume', 'OBV', [], [['OBV', '#5aa9e6']],
       (s, p, k) => ({ plots: [{ label: 'OBV', data: T.obv(s), color: k[0] }] }), { fmt: 'vol' }),
