@@ -14,10 +14,12 @@ def runs(monkeypatch, tmp_path):
         failed = ["a", "b"]
 
     done = Runs()
+    done.reports = []
     (tmp_path / "web/test-results").mkdir(parents=True)
 
-    def run(command, **_):
+    def run(command, env, **_):
         done.append(command[command.index("test") + 1:])
+        done.reports.append(env.get("PLAYWRIGHT_JSON_OUTPUT_NAME"))
         first = len(done) == 1
         (tmp_path / "web/test-results/.last-run.json").write_text(json.dumps({"failedTests": done.failed if first else []}))
         return subprocess.CompletedProcess(command, 1 if first and done.failed is not None else 0)
@@ -30,6 +32,11 @@ def runs(monkeypatch, tmp_path):
 def test_what_failed_is_repeated_with_a_trace_and_the_run_still_fails(runs):
     assert browser.tested(["home.spec"], {}) == 1
     assert runs == [["home.spec"], ["home.spec", "--last-failed", "--trace=on", "--max-failures=20"]]
+
+
+def test_the_repeat_leaves_the_report_of_the_first_run_alone(runs):
+    assert browser.tested([], {}, "report.json") == 1
+    assert runs == [["--reporter=list,json"], ["--last-failed", "--trace=on", "--max-failures=20"]] and runs.reports == ["report.json", None]
 
 
 def test_a_run_that_passes_is_not_repeated(runs):
