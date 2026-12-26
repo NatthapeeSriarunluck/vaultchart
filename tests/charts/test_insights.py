@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.charts.test_portfolio import answer, prices, trade
+from .test_portfolio import answer, prices, trade
 from scripts.charts.insights import a_year_on, concentration, correlation, next_months, payers
 
 
