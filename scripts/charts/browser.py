@@ -3,8 +3,10 @@
 Usage (from the repo root):
   scripts/py -m scripts.charts.browser [extra playwright arguments]
 
-Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both.
+Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both. Tests that failed are run once more
+with a trace, for test-results/. The run has failed all the same, whatever the second time gives.
 """
+import json
 import os
 import shutil
 import socket
@@ -26,6 +28,27 @@ def free_ports(n):
     for s in sockets:
         s.close()
     return ports
+
+
+TRACED = 20          # at most this many failures are repeated: when nearly everything fails, one trace tells as much as a thousand
+
+
+def failures():
+    """How many tests failed in the last run, as Playwright notes it for --last-failed."""
+    try:
+        return len(json.loads((CHARTS / "web/test-results/.last-run.json").read_text(encoding="utf-8"))["failedTests"])
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+def tested(extra, env):
+    """The exit code of the tests. Those that failed are repeated with a trace, unless the caller chose about traces."""
+    command = [shutil.which("npx") or "npx", "playwright", "test", *extra]
+    code = subprocess.run(command, cwd=CHARTS / "web", env=env).returncode
+    if code and not any(a.startswith("--trace") for a in extra) and (n := failures()):
+        print(f"\n{n} failed. Running up to {TRACED} of them once more, with a trace. This does not change the result.", flush=True)
+        subprocess.run([*command, "--last-failed", "--trace=on", f"--max-failures={TRACED}"], cwd=CHARTS / "web", env=env)
+    return code
 
 
 def wait_for(url, server):
@@ -52,8 +75,7 @@ def main(extra):
                                             env={**os.environ, "VAULTCHART_FIXTURE": str(ROOT / "tests/charts/fixtures" / name)},
                                             stdout=subprocess.DEVNULL))      # errors still show
             wait_for(url, servers[-1])
-        npx = shutil.which("npx") or "npx"
-        return subprocess.run([npx, "playwright", "test", *extra], cwd=CHARTS / "web", env={**os.environ, **urls}).returncode
+        return tested(extra, {**os.environ, **urls})
     finally:
         for server in servers:
             server.terminate()
