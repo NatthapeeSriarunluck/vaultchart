@@ -1,18 +1,16 @@
 name: CI
 
-# Only started by hand: Actions > CI > Run workflow. The checks of a pull request run in the preview that Vercel builds of it, which is free
-# (scripts/charts/vercel_checks.sh), because this repository has used up the computing a month that GitHub gives it. A minute of Linux costs
-# 0.006 dollars, of Windows 0.010 and of macOS 0.062, and every job is rounded up to a whole minute. The browser tests run on one's own
-# machine before a merge (scripts/py -m scripts.charts.gate).
+# Only started by hand: Actions > CI > Run workflow. The checks of a pull request run in the preview that Vercel builds of it
+# (scripts/charts/vercel_checks.sh). GitHub charges nothing for these runners while the repository is public.
 on:
   workflow_dispatch:
     inputs:
       browser:
-        description: "The browser tests too (an hour or more, about 0.50 dollars)"
+        description: "The browser tests too (half an hour or more)"
         type: boolean
         default: false
       systems:
-        description: "The Python tests on Windows and macOS too (about 0.30 dollars)"
+        description: "The Python tests on Windows and macOS too"
         type: boolean
         default: false
 
@@ -25,9 +23,10 @@ concurrency:
 
 env:
   BASE: ${{ github.event_name == 'push' && github.event.before || 'origin/main' }} # on main, origin/main is the commit being tested: compare with the one before the push instead
+  PYTEST_ADDOPTS: "-n auto --dist loadfile" # pytest-xdist: the Python tests on every core of the runner instead of one, and a file whole on one core, so its slow setup runs once
 
 jobs:
-  checks:
+  web:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -46,16 +45,37 @@ jobs:
           cache-dependency-path: scripts/charts/web/package-lock.json
 
       - name: Install dependencies
-        run: |
-          pip install pytest pyyaml openpyxl
-          npm ci --prefix scripts/charts/web
+        run: npm ci --prefix scripts/charts/web
 
-      - name: Vaultchart gate without the browser tests
-        run: scripts/py -m scripts.charts.gate --quick "$BASE"
+      - name: Vaultchart gate without the browser tests and the Python tests
+        run: scripts/py -m scripts.charts.gate --web "$BASE"
+
+  python:
+    name: python (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # the two slowest files take half of the time. The second job runs whatever the first does not, so a new test file is never missed
+          - part: slowest
+            tests: tests/charts/test_answers.py tests/charts/test_rules.py
+          - part: rest
+            tests: --ignore=tests/charts/test_answers.py --ignore=tests/charts/test_rules.py
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python tests
+        run: |
+          pip install pytest pytest-xdist pyyaml openpyxl
+          scripts/py -m pytest -q ${{ matrix.tests }}
 
   browser:
     if: github.event_name == 'workflow_dispatch' && inputs.browser
-    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -109,5 +129,5 @@ jobs:
 
       - name: Python tests (through the cross-platform launcher)
         run: |
-          pip install pytest pyyaml openpyxl
+          pip install pytest pytest-xdist pyyaml openpyxl
           scripts/py -m pytest -q

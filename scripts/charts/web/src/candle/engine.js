@@ -95,6 +95,12 @@ let pending = {};        // what is being asked for in this run. stop() puts a n
 const on = (target, type, fn, how) => { target.addEventListener(type, fn, how); ends.push(() => target.removeEventListener(type, fn, how)); };
 const every = (ms, fn) => { const id = setInterval(fn, ms); ends.push(() => clearInterval(id)); };
 
+// Still data, as at night, is asked for less often: after ten minutes without a change once a minute. Counted in ticks, for each kind of answer by itself.
+let quiet = {};          // the ticks of each timer since its answer last changed or failed
+const due = (key, ms) => { const n = quiet[key] = (quiet[key] || 0) + 1; return n <= 600000 / ms || n % (60000 / ms) === 0; };
+const heard = (key, had, got) => { if (JSON.stringify(had) !== JSON.stringify(got)) quiet[key] = 0; };
+const wake = () => { quiet = {}; };      // someone is looking, or something else is asked for: the usual pace again
+
 // ---------- formatting ----------
 const decimals = v => Math.abs(v) < 0.01 ? 6 : Math.abs(v) < 1 ? Math.max(4, state.meta.decimals || 2) : (state.meta.decimals || 2);
 /** A real minus before a negative number, as in figures/format.ts, and no sign before one that rounds to nothing. */
@@ -236,6 +242,7 @@ async function getJSON(url) {
 
 async function load(reset) {
   if (!cv) return;
+  wake();
   const token = ++loadToken;
   if (reset) { loadTrades(); if (!readOnlyRun) { loadLevels(); loadExt(); } }
   if (reset) status(`Loading ${state.symbol}…`);
@@ -1070,8 +1077,8 @@ async function loadExt() {
   const symbol = state.symbol, token = loadToken;
   try {
     const got = await getJSON('/api/ext?symbols=' + encodeURIComponent(symbol));
-    if (token === loadToken) { state.ext = got[symbol] || null; draw(); }
-  } catch { /* keep the last one */ }
+    if (token === loadToken) { heard('ext', state.ext, got[symbol] || null); state.ext = got[symbol] || null; draw(); }
+  } catch { quiet.ext = 0; /* keep the last one */ }
 }
 
 // Planned entry levels for the charted symbol, worked out by the server (scripts/charts/levels.py):
@@ -1122,26 +1129,27 @@ async function loadQuotes(symbols) {
   const run = pending;
   try {
     const got = await getJSON('/api/quotes?symbols=' + encodeURIComponent(symbols.join(',')));
-    if (run === pending) { Object.assign(state.quotes, got); renderWatch(); }
-  } catch { /* keep the last quotes */ }
+    if (run === pending) { Object.keys(got).forEach(s => heard('quotes', state.quotes[s], got[s])); Object.assign(state.quotes, got); renderWatch(); }
+  } catch { quiet.quotes = 0; /* keep the last quotes */ }
 }
 const held = () => state.holdings.positions.map(p => p.symbol).filter(Boolean);
 /** The holdings, each with its gain at the latest quote, and then the quotes of those that were not known before. */
 async function loadHoldings() {
   const known = held(), run = pending;
   let got;
-  try { got = await getJSON('/api/holdings'); } catch { if (run === pending && !state.holdings.generated) { state.unread = true; renderWatch(); } return; }          // keep the last holdings
+  try { got = await getJSON('/api/holdings'); } catch { quiet.holdings = 0; if (run === pending && !state.holdings.generated) { state.unread = true; renderWatch(); } return; }          // keep the last holdings
   if (run !== pending) return;
+  heard('holdings', state.holdings, got);
   state.holdings = got; state.unread = false; renderWatch(); draw();
   if (!readOnlyRun) await loadQuotes(held().filter(s => !known.includes(s) && !state.watch.includes(s)));
 }
 /** Everything the side panel shows. The holdings need the whole portfolio, which can take a while, so the quotes do not wait for them;
  *  and neither is asked for again while its last answer is still on its way. */
-function refreshQuotes() {
+function refreshQuotes(want = () => true) {
   const run = pending;
   if (document.hidden) return;
-  if (!run.quotes && !readOnlyRun) { run.quotes = true; loadQuotes([...new Set([...held(), ...state.watch])]).finally(() => { run.quotes = false; }); }
-  if (!run.holdings) { run.holdings = true; loadHoldings().finally(() => { run.holdings = false; }); }
+  if (!run.quotes && !readOnlyRun && want('quotes')) { run.quotes = true; loadQuotes([...new Set([...held(), ...state.watch])]).finally(() => { run.quotes = false; }); }
+  if (!run.holdings && want('holdings')) { run.holdings = true; loadHoldings().finally(() => { run.holdings = false; }); }
 }
 
 // Live prices: every few seconds fetch only the newest bars and merge them in. Not while a load is on its way: the bars shown are then of another symbol or interval.
@@ -1160,11 +1168,11 @@ async function liveTick() {
     if (add.length > 1 || ['t', 'o', 'h', 'l', 'c', 'v'].some(k => last[k] !== old[k])) {
       state.bars = keep.concat(add); parts.length = keep.length;
       state.right += state.bars.length - oldN;
-      recalc(); draw();
+      quiet.chart = 0; recalc(); draw();
       retitle();
     }
     stamp();
-  } catch { if (token === loadToken) status(statusBase, ui.at, true); } finally { run.live = false; }      // tried again on the next tick
+  } catch { quiet.chart = 0; if (token === loadToken) status(statusBase, ui.at, true); } finally { run.live = false; }      // tried again on the next tick
 }
 
 // ---------- actions for the React UI ----------
@@ -1221,7 +1229,7 @@ function updateInst({ uid }, params, colors) {
   state.inds = state.inds.map(inst => inst.uid === uid ? { ...inst, params: { ...inst.params, ...params }, colors } : inst);
   saveInds();
 }
-function setWatch(list) { const come = list.filter(s => !state.watch.includes(s)); state.watch = list; emit(); loadQuotes(come); }
+function setWatch(list) { wake(); const come = list.filter(s => !state.watch.includes(s)); state.watch = list; emit(); loadQuotes(come); }
 function snapshot() {
   const canvas = cv;
   cv.toBlob(blob => {
@@ -1264,18 +1272,19 @@ function start(canvas, { symbol, interval, readOnly = false, hideAmounts = false
     if (e.key === 'vc.inds') { state.inds = saved().inds; recalc(); emit(); draw(); }
   });
   bindEvents();
+  for (const type of ['pointerdown', 'pointermove', 'wheel']) on(cv, type, wake);
   const size = new ResizeObserver(resize);
   size.observe(cv); ends.push(() => size.disconnect());
   setTool(''); load(true); refreshQuotes();
-  every(5000, liveTick);
+  every(5000, () => { if (due('chart', 5000)) liveTick(); });
   if (readOnly) every(300000, () => { if (!document.hidden) { loadTrades(); refreshQuotes(); } });   // pick up new trades from the Sheet
   else {
-    every(15000, refreshQuotes);
-    every(30000, () => { if (!document.hidden) loadExt(); });
+    every(15000, () => refreshQuotes(key => due(key, 15000)));
+    every(30000, () => { if (!document.hidden && due('ext', 30000)) loadExt(); });
     every(300000, () => { if (!document.hidden) { loadTrades(); loadLevels(); } });
   }
-  on(document, 'visibilitychange', () => { if (!document.hidden) { liveTick(); refreshQuotes(); } });
-  on(window, 'vc-sheet', () => { pending = {}; loadTrades(); refreshQuotes(); });      // what was asked before the Sheet was read is too old
+  on(document, 'visibilitychange', () => { if (!document.hidden) { wake(); liveTick(); refreshQuotes(); } });
+  on(window, 'vc-sheet', () => { wake(); pending = {}; loadTrades(); refreshQuotes(); });      // what was asked before the Sheet was read is too old
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
 }
 /** Ends the run: nothing listens, ticks or paints any more, and an answer still on its way changes nothing. The title is the router's again. */

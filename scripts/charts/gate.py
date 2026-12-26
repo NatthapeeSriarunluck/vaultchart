@@ -1,8 +1,9 @@
 """The pass/fail check for the Vaultchart redesign. Exit 0 = pass, 1 = fail.
 
 Usage (from the repo root):
-  scripts/py -m scripts.charts.gate [--quick | --all] [base]     base defaults to origin/main; --quick leaves out the browser tests,
-                                                         which take a quarter of an hour (GitHub runs that one, .github/workflows/ci.yml);
+  scripts/py -m scripts.charts.gate [--quick | --web | --all] [base]     base defaults to origin/main; --quick leaves out the browser tests,
+                                                         which take a quarter of an hour; --web leaves out the Python tests as well
+                                                         (GitHub runs that one, with the Python tests in jobs of their own, .github/workflows/ci.yml);
                                                          --all repeats the spec files that passed already on exactly these files too
 
 A full pass of a clean checkout is noted in .git/vaultchart-gate-passed, where .claude/hooks/gate-before-merge.sh looks before Claude merges.
@@ -84,7 +85,8 @@ def run(command):
     return done.returncode == 0, f"{time.monotonic() - start:.0f}s", done.stdout
 
 
-def main(base="origin/main", quick=False, everything=False):
+def main(base="origin/main", quick=False, web=False, everything=False):
+    quick = quick or web
     try:
         base = git("rev-parse", "--verify", base + "^{commit}").strip()
     except subprocess.CalledProcessError:
@@ -111,6 +113,8 @@ def main(base="origin/main", quick=False, everything=False):
                 "unit tests": [*npm, "test"],
                 "type-check of the tests": [*npm, "run", "check:tests"],
                 "type-check and build": [*npm, "run", "build"]}
+    if web:
+        del commands["Python tests"]
     with ThreadPoolExecutor(len(commands)) as pool:
         for name, (ok, took, output) in zip(commands, pool.map(run, commands.values())):
             check(name, ok, took, output)
@@ -136,7 +140,8 @@ def main(base="origin/main", quick=False, everything=False):
         check("whole app", 0 < kb <= WHOLE_KB, f"{kb:.1f} kB of {WHOLE_KB}", "\n".join(f"{size_kb([p]):8.1f} kB  {p.name}" for p in sorted(files, key=lambda p: -size_kb([p]))[:15]))
         shutil.copy(Path(__file__).with_name("probe.js"), dist / "assets/probe.js")      # dist/ is ignored by git and wiped by each build
 
-    print("GATE FAILED: " + ", ".join(failed) if failed else "GATE PASSED, but the browser tests were left out" if quick else "GATE PASSED")
+    print("GATE FAILED: " + ", ".join(failed) if failed else "GATE PASSED, but the Python tests and the browser tests were left out" if web
+          else "GATE PASSED, but the browser tests were left out" if quick else "GATE PASSED")
     return 1 if failed else 0
 
 
@@ -145,18 +150,18 @@ def clean_commit():
     return None if git("status", "--porcelain").strip() else git("rev-parse", "HEAD").strip()
 
 
-def noted(*base, quick=False, everything=False):
+def noted(*base, quick=False, web=False, everything=False):
     """The gate, and a note of the commit when all of it has passed on just that commit."""
     commit = clean_commit()
-    code = main(*base, quick=quick, everything=everything)
-    if code == 0 and not quick and commit and commit == clean_commit():
+    code = main(*base, quick=quick, web=web, everything=everything)
+    if code == 0 and not (quick or web) and commit and commit == clean_commit():
         with open(Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "vaultchart-gate-passed", "a", encoding="utf-8") as notes:
             notes.write(commit + "\n")
     return code
 
 
 if __name__ == "__main__":
-    given = [a for a in sys.argv[1:] if a not in ("--quick", "--all")]
+    given = [a for a in sys.argv[1:] if a not in ("--quick", "--web", "--all")]
     if len(given) > 1 or any(a.startswith("-") for a in given):
         sys.exit(__doc__)
-    sys.exit(noted(*given, quick="--quick" in sys.argv, everything="--all" in sys.argv))
+    sys.exit(noted(*given, quick="--quick" in sys.argv, web="--web" in sys.argv, everything="--all" in sys.argv))

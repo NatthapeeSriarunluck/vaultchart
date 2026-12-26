@@ -159,6 +159,14 @@ def test_the_gate_says_which_spec_files_it_left_out_and_can_run_all(repo, monkey
     assert "PASS  browser tests  0s  3 of 4 spec files have passed already" in capsys.readouterr().out
 
 
+def test_a_web_gate_leaves_out_the_python_tests_too_and_says_so(repo, monkeypatch, capsys):
+    ran = []
+    monkeypatch.setattr(gate, "run", lambda command: (ran.append(command) or True, "0s", ""))
+    assert main(web=True) == 0
+    assert len(ran) == 4 and not any("pytest" in command or "scripts.charts.browser" in command for command in ran)
+    assert capsys.readouterr().out.endswith("GATE PASSED, but the Python tests and the browser tests were left out\n")
+
+
 def test_a_first_screen_exactly_at_the_limit_passes_and_a_byte_over_fails(repo, monkeypatch, capsys):
     kb = size_kb(first_screen(gate.ROOT / gate.DIST))
     monkeypatch.setattr(gate, "FIRST_KB", kb)
@@ -211,14 +219,14 @@ def test_a_failed_gate_exits_with_1_and_uses_the_base_it_is_given():
     assert done.returncode == 1 and "no-such-branch" in done.stdout
 
 
-@pytest.mark.parametrize("code, quick, dirty, noted", [(0, False, False, True), (1, False, False, False), (0, True, False, False), (0, False, True, False)])
-def test_only_a_full_pass_of_a_clean_checkout_is_noted(tmp_path, monkeypatch, code, quick, dirty, noted):
+@pytest.mark.parametrize("code, left_out, dirty, noted", [(0, {}, False, True), (1, {}, False, False), (0, {"quick": True}, False, False), (0, {"web": True}, False, False), (0, {}, True, False)])
+def test_only_a_full_pass_of_a_clean_checkout_is_noted(tmp_path, monkeypatch, code, left_out, dirty, noted):
     for command in (["init", "-q"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start"]):
         subprocess.run(["git", *command], cwd=tmp_path, check=True)
     if dirty:
         (tmp_path / "new.txt").touch()
     monkeypatch.setattr(gate, "ROOT", tmp_path)
-    monkeypatch.setattr(gate, "main", lambda base="origin/main", quick=False, everything=False: code)
-    assert gate.noted(quick=quick) == code
+    monkeypatch.setattr(gate, "main", lambda base="origin/main", quick=False, web=False, everything=False: code)
+    assert gate.noted(**left_out) == code
     notes = tmp_path / ".git/vaultchart-gate-passed"
     assert (notes.read_text().split() if notes.exists() else []) == ([gate.git("rev-parse", "HEAD").strip()] if noted else [])

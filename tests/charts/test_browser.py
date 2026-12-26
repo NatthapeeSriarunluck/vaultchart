@@ -29,7 +29,7 @@ def test_nothing_passed_in_a_run_that_broke_off():
 
 class Repo:
     def __init__(self, folder):
-        self.folder, self.fails, self.during, self.asked = folder, set(), lambda: None, []
+        self.folder, self.fails, self.during, self.asked, self.browsers = folder, set(), lambda: None, [], []
 
     def __truediv__(self, name):
         return self.folder / name
@@ -51,16 +51,17 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setattr(browser, "wait_for", lambda url, server: None)
     made = Repo(tmp_path)
 
-    def playwright(arguments, urls):
+    def tested(arguments, env, report_file=None):
         names = [name for name in ("a.spec.ts", "b.spec.ts", "speed.spec.ts") if not (wanted := [a for a in arguments if a.startswith("/")]) or any(browser.re.search(w, "/" + name) for w in wanted)]
         made.asked.append(names)
         made.during()
-        if "PLAYWRIGHT_JSON_OUTPUT_NAME" in urls:
-            with open(urls["PLAYWRIGHT_JSON_OUTPUT_NAME"], "w", encoding="utf-8") as out:
+        made.browsers.append([a for a in arguments if a.startswith("--workers")])
+        if report_file:
+            with open(report_file, "w", encoding="utf-8") as out:
                 json.dump(report(*((n, [ran("unexpected" if n in made.fails else "expected")]) for n in names)), out)
         return int(bool(made.fails & set(names)))
 
-    monkeypatch.setattr(browser, "playwright", playwright)
+    monkeypatch.setattr(browser, "tested", tested)
     return made
 
 
@@ -125,6 +126,13 @@ def test_an_edit_during_the_run_leaves_nothing_noted(repo):
 def test_a_run_of_a_part_notes_nothing(repo):
     again(repo, "/a\\.spec\\.ts$")
     assert again(repo) == ALL
+
+
+def test_a_run_beside_another_gets_two_browsers_and_its_passes_are_noted_all_the_same(repo):
+    with browser.slot():
+        assert again(repo) == ALL
+        assert again(repo) == ["speed.spec.ts"]
+    assert repo.browsers == [["--workers=2"]] * 2
 
 
 def test_a_pass_counts_for_a_week(repo, monkeypatch):

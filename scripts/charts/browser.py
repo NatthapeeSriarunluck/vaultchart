@@ -2,8 +2,10 @@
 
 Usage (from the repo root):
   scripts/py -m scripts.charts.browser [--new] [extra playwright arguments]
+  At most two runs at a time, over all the worktrees of this repo: the second gets two browsers instead of four, and a third waits for its turn.
 
-Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both.
+Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both. Tests that failed are run once more
+with a trace, for test-results/. The run has failed all the same, whatever the second time gives.
 --new leaves out each spec file that has passed already on exactly what is here now: the same spec, scripts/, tests/charts/ and build. The passes
 are noted in .git/vaultchart-browser-passed and count for a week, since a newer Chrome or Python is not seen. speed.spec.ts always runs: it measures this machine.
 """
@@ -18,7 +20,14 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:          # Windows
+    fcntl = None
+    import msvcrt
 
 ROOT = Path(__file__).resolve().parents[2]
 CHARTS = ROOT / "scripts/charts"
@@ -26,6 +35,39 @@ SPECS = "scripts/charts/web/tests/browser/"
 SHARED = ("scripts", "tests/charts")      # all that the app, the fixtures and the specs are made of. Too much rather than too little
 ALWAYS = {"speed.spec.ts"}
 WEEK = 7 * 86400
+
+
+SLOTS = (None, 2)          # browsers for the first run (none: as playwright.config.ts says, which is 4) and for a second beside it. Six is what the machine takes
+
+
+def locked(file):
+    """Whether this process now holds the file. The system lets go of it when the process ends, however it ends."""
+    try:
+        if fcntl:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        return True
+    except OSError:
+        return False
+
+
+@contextmanager
+def slot(folder=None, every=2):
+    """Waits until fewer than two runs are going on, and gives the number of browsers for this one."""
+    folder = folder or Path(subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip())
+    files = [open(folder / f"vaultchart-browser-{n}.lock", "a") for n in range(len(SLOTS))]
+    try:
+        said = False
+        while (free := next((n for n, file in enumerate(files) if locked(file)), None)) is None:
+            if not said:
+                print("Two browser test runs are going on already. Waiting for one to end.", flush=True)
+                said = True
+            time.sleep(every)
+        yield SLOTS[free]
+    finally:
+        for file in files:
+            file.close()
 
 
 def free_ports(n):
@@ -36,6 +78,29 @@ def free_ports(n):
     for s in sockets:
         s.close()
     return ports
+
+
+TRACED = 20          # at most this many failures are repeated: when nearly everything fails, one trace tells as much as a thousand
+
+
+def failures():
+    """How many tests failed in the last run, as Playwright notes it for --last-failed."""
+    try:
+        return len(json.loads((CHARTS / "web/test-results/.last-run.json").read_text(encoding="utf-8"))["failedTests"])
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+def tested(extra, env, report=None):
+    """The exit code of the tests. Those that failed are repeated with a trace, unless the caller chose about traces. `report` is a file for
+    what Playwright says of each test. The repeat writes none: it knows only of the tests that failed."""
+    command = [shutil.which("npx") or "npx", "playwright", "test", *extra]
+    noting = (["--reporter=list,json"], {"PLAYWRIGHT_JSON_OUTPUT_NAME": str(report)}) if report else ([], {})
+    code = subprocess.run([*command, *noting[0]], cwd=CHARTS / "web", env={**env, **noting[1]}).returncode
+    if code and not any(a.startswith("--trace") for a in extra) and (n := failures()):
+        print(f"\n{n} failed. Running up to {TRACED} of them once more, with a trace. This does not change the result.", flush=True)
+        subprocess.run([*command, "--last-failed", "--trace=on", f"--max-failures={TRACED}"], cwd=CHARTS / "web", env=env)
+    return code
 
 
 def wait_for(url, server):
@@ -97,23 +162,24 @@ def passed_files(report):
     return set() if report.get("errors") else good - bad
 
 
-def playwright(arguments, urls):
-    npx = shutil.which("npx") or "npx"
-    return subprocess.run([npx, "playwright", "test", *arguments], cwd=CHARTS / "web", env={**os.environ, **urls}).returncode
-
-
 def main(given):
     only_new, extra = "--new" in given, [a for a in given if a != "--new"]
     if not (CHARTS / "dist/index.html").is_file():
         print("Build the app first: npm run build in scripts/charts/web")
         return 1
-    keys = {} if extra else spec_keys()       # with arguments of one's own it may be a part of the tests, so nothing is noted
-    if only_new and not extra:
-        before = passed_before()
+    with slot() as browsers:
+        keys = {} if extra else spec_keys()       # with arguments of one's own it may be a part of the tests, so nothing is noted
+        before = passed_before() if only_new and keys else set()
         old = sorted(name for name, key in keys.items() if key in before and name not in ALWAYS)
         if old:
             print(f"{len(old)} of {len(keys)} spec files have passed already on exactly this and are left out: {', '.join(old)}", flush=True)
             extra = [f"/{re.escape(name)}$" for name in sorted(set(keys) - set(old))]
+        chosen = any(a.startswith(("--workers", "-j")) for a in extra)
+        return run([*extra, f"--workers={browsers}"] if browsers and not chosen else extra, keys)
+
+
+def run(extra, keys):
+    """The exit code of the tests. The spec files in `keys` that pass are noted under their key."""
     servers, urls = [], {}
     try:
         for name, port in zip(("main", "short"), free_ports(2)):
@@ -122,11 +188,12 @@ def main(given):
                                             env={**os.environ, "VAULTCHART_FIXTURE": str(ROOT / "tests/charts/fixtures" / name)},
                                             stdout=subprocess.DEVNULL))      # errors still show
             wait_for(url, servers[-1])
+        env = {**os.environ, **urls}
         if not keys:
-            return playwright(extra, urls)
+            return tested(extra, env)
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "report.json"
-            code = playwright([*extra, "--reporter=list,json"], {**urls, "PLAYWRIGHT_JSON_OUTPUT_NAME": str(report)})
+            code = tested(extra, env, report)
             if report.is_file() and spec_keys() == keys:      # nothing was edited meanwhile
                 now = int(time.time())
                 with open(notes_file(), "a", encoding="utf-8") as notes:
