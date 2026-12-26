@@ -574,13 +574,21 @@ def load_desk(indexes):
         if symbol.endswith(FUND):
             navs = navs_of(symbol)
             return {"currency": "THB", "closes": dict(navs), "splits": [], "divs": []} if navs else None
-        return cached_or_soon_again(("hist", symbol, start), 900, lambda: daily(symbol, {"period1": start, "period2": int(outside.now()) + 86400}))
+        key, ttl = ("hist", symbol, start), 900
+        hit = _cache.get(key)
+        # A ticker sold out keeps its history for an hour. Past the hour ttl stays 900: a failed reading is back-dated by it.
+        if hit and hit[1] and outside.now() - hit[0] < 3600 and symbol not in (*indexes, "THB=X"):
+            own = [t for t in trades if t["ticker"] == symbol]
+            if engine.open_shares(own, {symbol: hit[1]}).get(symbol, 1) <= 1e-6:
+                ttl = 3600
+        return cached_or_soon_again(key, ttl, lambda: daily(symbol, {"period1": start, "period2": int(outside.now()) + 86400}))
 
     def newest(symbol, hist):
         """The same history with today's price in it, for what is held now, without reading all of it again."""
         if not hist or symbol.endswith(FUND):
             return hist
-        fresh = cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"}))
+        read_at = _cache.get(("hist", symbol, start), (0,))[0]     # a whole history just read has these days already
+        fresh = cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"})) if symbol == "THB=X" or outside.now() - read_at >= DESK_EVERY else None
         if fresh:
             hist = {**hist, "closes": {**hist["closes"], **fresh["closes"]}}
         # A US share's day starts with pre-market: that price opens the new day, and after-hours carries the day just closed.
