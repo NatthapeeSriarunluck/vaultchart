@@ -12,6 +12,7 @@ The Sheet stays the record. This only shows where the two disagree: a trade miss
 a corporate action other than a split, or a typing slip. Splits are counted, as everywhere in the app.
 """
 import json
+import logging
 import sys
 
 from . import outside
@@ -72,6 +73,10 @@ def fetch(key, secret, wait=300):
     client = ApiClient(key, secret, "th", token_check_duration_seconds=wait)
     client.add_endpoint("th", HOST)
     client.set_token_dir(str(TOKEN_DIR))
+    # Each TradeClient adds a console and a file handler to the SDK's shared logger and never removes them, so every
+    # read would log once more than the one before. Once the logger has them, tell the SDK this client is set up.
+    if any(isinstance(h, logging.StreamHandler) for h in logging.getLogger("webull.core").handlers):
+        client._stream_logger_set = True
     account = TradeClient(client).account_v2
 
     def ask(call, *args):

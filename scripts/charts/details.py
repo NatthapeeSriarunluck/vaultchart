@@ -10,6 +10,7 @@ import re
 import threading
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from . import outside
 
@@ -98,15 +99,22 @@ def summary(result):
             if days and max(days) > outside.now() - 86400 else None}
 
 
-def details(symbol):
-    out = {"symbol": symbol}
+def figures(symbol):
+    """Yahoo's key figures: {} when it knows no such symbol, {"partial": True} when it could not be read."""
     try:
         opener, crumb = _open_session()
         q = urllib.parse.urlencode({"modules": "price,summaryDetail,defaultKeyStatistics,financialData,calendarEvents", "crumb": crumb})
-        out.update(summary(json.loads(_get(opener, f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(symbol)}?{q}"))["quoteSummary"]["result"][0]))
+        return summary(json.loads(_get(opener, f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(symbol)}?{q}"))["quoteSummary"]["result"][0])
     except Exception as e:
         if getattr(e, "code", None) != 404:                          # Yahoo was read, and knows no such symbol
             with _lock:
                 _session.clear()                                     # fetch a fresh crumb next time
-            out["partial"] = True
-    return {**out, "valuation": valuation(symbol), "news": headlines(symbol)}
+            return {"partial": True}
+        return {}
+
+
+def details(symbol):
+    with ThreadPoolExecutor(2) as pool:                              # neither needs the crumb, so neither waits for it
+        multiples, news = pool.submit(valuation, symbol), pool.submit(headlines, symbol)
+        out = {"symbol": symbol, **figures(symbol)}
+    return {**out, "valuation": multiples.result(), "news": news.result()}
