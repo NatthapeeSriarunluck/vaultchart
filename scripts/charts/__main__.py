@@ -60,6 +60,7 @@ PORTFOLIO_ROUTES = set(contract.ANSWERS)
 FUND = ".BKFUND"                 # our suffix for Thai mutual funds, priced from Finnomena instead of Yahoo
 FUNDS = ("Thai mutual funds", "ETFs", "Funds")      # the asset types that hold other companies
 _cache = {}
+_periods = {}                    # symbol -> the sessions Yahoo listed when ext_quote last read it; none after a failed read
 _asking = {}                     # key -> the Future of a lookup that is on its way
 _asking_lock = threading.Lock()
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
@@ -305,8 +306,10 @@ def ext_quote(symbol):
     try:
         res = fetch(chart_path(symbol), {"interval": "1m", "range": "1d", "includePrePost": "true"})["chart"]["result"][0]
     except Exception:
+        _periods.pop(symbol, None)
         return None
     meta = res["meta"]
+    _periods[symbol] = meta.get("currentTradingPeriod")
     hours, ref, offset = (meta.get("currentTradingPeriod") or {}).get("regular"), meta.get("regularMarketPrice"), meta.get("gmtoffset") or 0
     stamps, closes = res.get("timestamp") or [], res["indicators"]["quote"][0].get("close") or []
     last = next(((t, c) for t, c in zip(reversed(stamps), reversed(closes)) if c is not None), None)
@@ -323,6 +326,26 @@ def ext_quote(symbol):
     opened = ((meta.get("currentTradingPeriod") or {}).get("pre") or {}).get("start") or 0
     return {"price": last[1], "pct": last[1] / ref - 1, "session": session, "t": last[0],
             "day": time.strftime("%Y-%m-%d", time.gmtime((opened if last[0] < opened <= outside.now() else last[0]) + offset))}
+
+
+def ext_keeps(periods, at, value):
+    """Seconds an ext_quote answer read at `at` is kept: 30 while it can change, else until a session next starts or ends, at most 600.
+
+    Only times of day are compared, as Yahoo's dates can be stale.
+    """
+    windows = [(periods or {}).get(k) or {} for k in ("pre", "regular", "post")]
+    if not all("start" in w and "end" in w for w in windows):
+        return 30
+    pre, regular, post = (w["end"] > w["start"] and (at - w["start"]) % 86400 < w["end"] - w["start"] + late for w, late in zip(windows, (0, 0, 120)))
+    if pre or post or regular and value is not None:        # post runs two minutes over, for its last trades to arrive
+        return 30
+    return min([600, *((edge - at) % 86400 or 86400 for w in windows if w["end"] > w["start"] for edge in (w["start"], w["end"]))])
+
+
+def ext_now(symbol):
+    """ext_quote(), shared by every caller for as long as ext_keeps() says."""
+    hit = _cache.get(("ext", symbol))
+    return cached(("ext", symbol), ext_keeps(_periods.get(symbol), *hit) if hit else 0, lambda: ext_quote(symbol))
 
 
 def period_changes(days, last):
@@ -346,7 +369,7 @@ def watch_row(symbol):
         return {"symbol": symbol, "year_low": min(year), "year_high": max(year), "changes": period_changes(navs, navs[-1][1]), "name": "Mutual fund", "currency": "THB", "decimals": 4, "last": navs[-1][1], "prev": navs[-2][1],
                 "open": None, "high": None, "low": None, "volume": None, "avg_volume": None, "spark": [v for _, v in navs[-30:]], "ext": None}
     with ThreadPoolExecutor(1) as pool:                        # the price outside regular hours is asked for while the history is read
-        ahead = pool.submit(cached, ("ext", symbol), 30, lambda: ext_quote(symbol))
+        ahead = pool.submit(ext_now, symbol)
         try:
             res = fetch(chart_path(symbol), {"interval": "1d", "range": "2y"})["chart"]["result"][0]
         except Exception:
@@ -551,18 +574,26 @@ def load_desk(indexes):
         if symbol.endswith(FUND):
             navs = navs_of(symbol)
             return {"currency": "THB", "closes": dict(navs), "splits": [], "divs": []} if navs else None
-        return cached_or_soon_again(("hist", symbol, start), 900, lambda: daily(symbol, {"period1": start, "period2": int(outside.now()) + 86400}))
+        key, ttl = ("hist", symbol, start), 900
+        hit = _cache.get(key)
+        # A ticker sold out keeps its history for an hour. Past the hour ttl stays 900: a failed reading is back-dated by it.
+        if hit and hit[1] and outside.now() - hit[0] < 3600 and symbol not in (*indexes, "THB=X"):
+            own = [t for t in trades if t["ticker"] == symbol]
+            if engine.open_shares(own, {symbol: hit[1]}).get(symbol, 1) <= 1e-6:
+                ttl = 3600
+        return cached_or_soon_again(key, ttl, lambda: daily(symbol, {"period1": start, "period2": int(outside.now()) + 86400}))
 
     def newest(symbol, hist):
         """The same history with today's price in it, for what is held now, without reading all of it again."""
         if not hist or symbol.endswith(FUND):
             return hist
-        fresh = cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"}))
+        read_at = _cache.get(("hist", symbol, start), (0,))[0]     # a whole history just read has these days already
+        fresh = cached(("hist5", symbol), 20, lambda: daily(symbol, {"range": "5d"})) if symbol == "THB=X" or outside.now() - read_at >= DESK_EVERY else None
         if fresh:
             hist = {**hist, "closes": {**hist["closes"], **fresh["closes"]}}
         # A US share's day starts with pre-market: that price opens the new day, and after-hours carries the day just closed.
         if hist["currency"] == "USD" and hist["closes"]:
-            ext = spy.result() if symbol == "SPY" else cached(("ext", symbol), 30, lambda: ext_quote(symbol))
+            ext = spy.result() if symbol == "SPY" else ext_now(symbol)
             last, us_day = max(hist["closes"]), (spy.result() or {}).get("day", "")       # the US day now open outside regular hours, if any
             day = max(ext["day"] if ext else "", us_day)      # nothing traded in it yet: the day is open all the same, flat so far
             if day >= last:
@@ -570,7 +601,7 @@ def load_desk(indexes):
         return hist
 
     with ThreadPoolExecutor(8) as pool:
-        spy = pool.submit(cached, ("ext", "SPY"), 30, lambda: ext_quote("SPY"))       # queued before all that waits for it, so it cannot deadlock
+        spy = pool.submit(ext_now, "SPY")       # queued before all that waits for it, so it cannot deadlock
         symbols = [*traded, "THB=X", *indexes]
         hist = dict(zip(symbols, pool.map(history, symbols)))
         held = [t for t, shares in engine.open_shares(trades, hist).items() if shares > 1e-6]     # after splits, which the histories carry
@@ -899,7 +930,7 @@ class Handler(BaseHTTPRequestHandler):
                                               lambda: chart(symbol, interval, recent, ext)))
             if url.path in ("/api/ext", "/api/watch"):
                 symbols = [s for s in q.get("symbols", "").upper().split(",") if SYMBOL.match(s)][:60]
-                one = ((lambda s: cached(("ext", s), 30, lambda: ext_quote(s))) if url.path == "/api/ext"
+                one = (ext_now if url.path == "/api/ext"
                        else (lambda s: watched(cached(("watch", s), 15, lambda: watch_row(s)))))
                 with ThreadPoolExecutor(8) as pool:
                     return self.reply(200, dict(zip(symbols, pool.map(one, symbols))))

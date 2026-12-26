@@ -254,6 +254,47 @@ test('it keeps asking for the newest bars, quotes, holdings, extended hours, tra
   expect(asked).toContain('/api/chart?symbol=AAPL&interval=1h');
 });
 
+/** How often the chart, the quotes, the holdings and the extended hours are asked for in this long. */
+const counted = async (ms: number) => { asked = []; await vi.advanceTimersByTimeAsync(ms); return ['chart', 'quotes', 'holdings', 'ext'].map(k => asked.filter(url => url.split('?')[0] === `/api/${k}`).length); };
+const MINUTE = 60_000, USUAL = [12, 4, 4, 2], SLOW = [1, 1, 1, 1];
+
+test('data that has not changed for ten minutes is asked for once a minute', async () => {
+  answers['/api/quotes'] = { AAPL: { price: 125 } };
+  await started();
+  expect(await counted(10 * MINUTE)).toEqual(USUAL.map(n => 10 * n));
+  expect(await counted(50 * MINUTE)).toEqual(SLOW.map(n => 50 * n));
+  expect(await counted(60 * MINUTE)).toEqual(SLOW.map(n => 60 * n));
+});
+
+test('each kind of answer goes back to its usual pace by itself, when it changes or fails', async () => {
+  answers['/api/quotes'] = { AAPL: { price: 125 } };
+  await started();
+  await vi.advanceTimersByTimeAsync(11 * MINUTE);
+  const after = async (path: string, answer: unknown) => { answers[path] = answer; await vi.advanceTimersByTimeAsync(MINUTE); return counted(MINUTE); };
+  expect(await after('/api/quotes', { AAPL: { price: 126 } })).toEqual([1, 4, 1, 1]);
+  expect(await after('/api/chart', { ...answers['/api/chart'] as object, bars: daily(130) })).toEqual([12, 4, 1, 1]);
+  await vi.advanceTimersByTimeAsync(11 * MINUTE);
+  expect(await after('/api/holdings', { positions: [], warnings: [] })).toEqual([1, 1, 4, 1]);
+  expect(await after('/api/ext', { AAPL: { price: 126, pct: 0.01, session: 'post' } })).toEqual([1, 1, 4, 2]);
+  await vi.advanceTimersByTimeAsync(11 * MINUTE);
+  for (const path of Object.keys(answers)) answers[path] = { error: 'no' };
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(await counted(MINUTE)).toEqual(USUAL);
+});
+
+test('still data is asked for at the usual pace again once someone looks, or asks for something else', async () => {
+  const { E, canvas } = await started(), point = { button: 0, pointerId: 1, clientX: 300, clientY: 200 };
+  E.setWatch(['KO']);
+  const wakers = { visibility: () => page.fire('visibilitychange'), move: () => canvas.fire('pointermove', point), press: () => { canvas.fire('pointerdown', point); canvas.fire('pointerup', point); },
+    wheel: () => canvas.fire('wheel', { ...point, deltaX: 0, deltaY: -10 }), sheet: () => win.fire('vc-sheet'), watchlist: () => E.setWatch(['KO', 'PEP']), symbol: () => E.setSymbol('KO'), interval: () => E.setIntervalId('1w'), reload: () => E.reload() };
+  for (const [name, wake] of Object.entries(wakers)) {
+    await vi.advanceTimersByTimeAsync(11 * MINUTE);
+    expect.soft(await counted(MINUTE), name).toEqual(SLOW);
+    wake(); await settle();
+    expect.soft(await counted(MINUTE), name).toEqual(USUAL);
+  }
+});
+
 test('the newest bars, the quotes and the holdings are not asked for again while the last answer is on its way', async () => {
   await started();
   holdBack(); asked = [];
