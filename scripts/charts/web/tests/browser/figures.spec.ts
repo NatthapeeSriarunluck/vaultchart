@@ -70,7 +70,8 @@ for (const { path, every } of [...MONEY, ...['/h/AAPL', '/h/KO', '/h/MSFT', '/h/
       scope = { ...scope, ...change };
       await pick(page, group, label);
       await shown(page);
-      expect.soft((await check(page, every ? { ...scope, p: 'Total' } : scope)).wrong, `figures that are wrong in ${Object.values(scope).join(', ')}`).toEqual([]);
+      // The old figures stay on screen, under their own currency, until the new ones are here: so look again until they are right.
+      await expect.configure({ soft: true }).poll(async () => (await check(page, every ? { ...scope, p: 'Total' } : scope)).wrong, { message: `figures that are wrong in ${Object.values(scope).join(', ')}`, timeout: 5000 }).toEqual([]);
     }
   });
 
