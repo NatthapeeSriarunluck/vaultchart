@@ -21,6 +21,6 @@ export default defineConfig({
     timezoneId: 'Asia/Bangkok',
     contextOptions: { reducedMotion: 'reduce' },
     serviceWorkers: 'block',
-    trace: 'retain-on-failure',
+    trace: 'off',      // recording costs a fifth of the CPU; scripts/charts/browser.py repeats what failed with a trace
   },
 });
