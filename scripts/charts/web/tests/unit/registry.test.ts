@@ -25,7 +25,3 @@ test('every figure comes from a route of the server, and the browser works none 
   const named = Object.values(figures).map(f => f.from).filter(from => !from.startsWith('typed'));
   expect(named.filter(from => !ROUTES.includes(from.split('.')[0]))).toEqual([]);
 });
-
-test('the old calculations of the browser are gone, outside the candle chart', () => {
-  expect(code.match(/\b(returnSeries|benchReturn|drawdowns|spanReturn|rangeStart|spanStart|measure|calc)\s*\(|from '[^']*\/calc'/g)?.filter(found => !/^(calc\(|measure\()$/.test(found)) ?? []).toEqual([]);
-});

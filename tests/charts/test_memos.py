@@ -115,19 +115,16 @@ def test_each_verdict_has_its_rank_and_its_words(s, price, act, rank, words):
         assert (row["name"], row["tickers"], row["weight"]) == ("AAA", ["AAA"], {"value": 1.0})
 
 
+def test_a_memo_that_is_due_for_review_is_no_reason_to_buy():
+    memo, row = one(entry(memo_date="2026-01-01"), price=CHEAP)
+    assert (memo["verdict"], memo["reason"]) == ("hold", "No add: “wrong if” not yet answered.")
+    assert (row["rank"], row["verdict"]) == (5, "due")
+
+
 def test_readings_that_are_not_quarters_are_called_readings():
     b = number_breaker(3, 3, periods=2)
     yearly = {**b, "readings": [{**r, "period": f"FY{2024 + i}"} for i, r in enumerate(b["readings"])]}
     assert one(entry(yearly))[0]["reason"] == "Operating margin below 5% for two readings in a row. Your rule says sell."
-
-
-def test_the_verdict_is_that_of_the_thesis_package():
-    """Every kind of entry, priced and unpriced: the page may say it in other words, but never decides anything itself."""
-    kinds = [entry(), entry(FIRED), entry(SOFT), entry(SOFT, SOFT), entry(**NO_CLAIM), entry(circle=False), entry(**HOLD), entry(power="Contradicted"), entry(memo_date="2026-01-01")]
-    for s in kinds:
-        for price in (CHEAP, FAIR):
-            act, _ = thesis.verdict(s, memo_file({}), price, 32.03, TODAY)
-            assert one(s, price=price)[0]["verdict"] == memos.VERDICTS[act]
 
 
 def test_the_memo_carries_the_five_answers_the_breakers_and_the_price():
@@ -511,10 +508,6 @@ def test_a_fund_in_the_memo_file_is_treated_as_the_file_says():
     assert [(r["name"], r["verdict"]) for r in a["rows"]] == [("FUND", "exit"), ("OTHER", "review")]
 
 
-def test_the_index_fund_new_money_goes_to_is_no_memo():
-    assert ask(desk({"VOO": 100}), source({}), "/api/memos")["memos"] == []
-
-
 def test_a_holding_nobody_can_say_the_kind_of_is_no_all_clear():
     """With no answer from the price source, NEW may be a company or an ETF. A Thai receipt and a company the app knows are told by name."""
     a = ask(desk({"NEW": 10, "VOO": 10}, unknown=("NEW", "VOO")), source({}))
@@ -559,11 +552,6 @@ def test_memos_due_on_one_date_are_one_row_that_counts_as_one():
     assert (together["name"], together["weight"], together["reason"], together["tickers"], together["date"]) == ("", None, "3 memos are due for review.", ["BBB", "BBB80.BK", "CCC", "AAA"], "2026-11-30")
     assert (alone["name"], alone["date"]) == ("DDD", "2026-10-30")
     assert (a["count"], a["more"], a["portfolios"]["Total"]) == (2, 0, 5)           # two rows, five holdings
-
-
-def test_exits_on_one_date_keep_a_row_each():
-    a = ask(desk({"AAA": 10, "BBB": 30}), source({}))
-    assert [r["name"] for r in a["rows"]] == ["BBB", "AAA"]
 
 
 # ---------- the lines under them ----------

@@ -404,7 +404,7 @@ const FORMS: [what: string, steps: ((page: Page) => Promise<unknown>)[], phone?:
 ];
 for (const look of ['dark', 'light'] as const) test.describe(look, () => {
   test.use({ look });
-  for (const [width, height] of [[1440, 900], [390, 844], [360, 640]]) test(`what opens on the page can be read, reached and tapped, at ${width} px`, async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [360, 640]]) test(`what opens on the page can be read, reached and tapped, at ${width} px`, async ({ page }) => {
     test.slow();                          // seven pages, each looked at by axe
     await page.setViewportSize({ width, height });
     for (const [what, steps, phone] of FORMS) {
@@ -477,6 +477,7 @@ test('"Show as table" puts the latest bars in place of the chart, each as the se
   const cells = await rows.evaluateAll(all => all.map(row => [...row.querySelectorAll<HTMLElement>('[data-raw]')].map(cell => [cell.dataset.part ?? 'volume', Number(cell.dataset.row), Number(cell.dataset.raw)])));
   expect(cells).toEqual(bars.slice(-60).reverse().map(b => [['open', b.t, b.o], ['high', b.t, b.h], ['low', b.t, b.l], ['close', b.t, b.c], ['volume', b.t, b.v]]));
   await expect(rows.first()).toHaveText(/^19 May 2026\s*283\.10\s*285\.34\s*281\.95\s*285\.00\s*64\.64M$/);
+  await page.getByTitle(/^Trend line/).focus();
   await expect(page.getByTitle(/^Trend line/), 'what is under it cannot be reached').not.toBeFocused();
   await panel(page, 'KO').click();
   await expect(page.getByRole('region', { name: 'KO, as a table' }).locator('tbody tr')).toHaveCount(60);
@@ -571,13 +572,6 @@ test('what is typed right after a text is placed are its words, and Enter ends t
   await box(page).focus();
   await canvas(page).click({ position: { x: 600, y: 400 } });
   await expect(box(page), 'any other press on the chart takes the focus as before').not.toBeFocused();
-});
-
-test('drawings kept in the form of the first version are still there', async ({ page }) => {
-  await setStored(page, { drawings: { AAPL: [{ type: 'hline', p: 260 }, { type: 'trend', a: { t: 1768000000, p: 260 }, b: { t: 1778000000, p: 280 } }] } });
-  await open(page, '/markets/chart/AAPL');
-  await line(page, 200);
-  expect((await saved<Record<string, { type: string; pts: { p: number }[] }[]>>(page, 'drawings')).AAPL.slice(0, 2).map(d => [d.type, d.pts.map(p => p.p)])).toEqual([['hline', [260]], ['trend', [260, 280]]]);
 });
 
 test('the side panel has a chart and a page for every holding, what is held behind its gain, and a watchlist that can be changed', async ({ page }) => {

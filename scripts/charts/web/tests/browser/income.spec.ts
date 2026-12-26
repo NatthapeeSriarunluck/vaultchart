@@ -190,6 +190,7 @@ test('the table of each holding starts with the largest income, sorts by every c
   await expect(table.locator('tbody [data-fig="F149"]').first()).toHaveText('12 May 2026');
   await table.locator('tr[data-key="KO"] td').nth(1).click();
   await isAt(page, '/h/KO');
+  await expect(page.locator('[data-panel]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await isAt(page, '/performance/income');
 });
@@ -272,7 +273,7 @@ for (const look of ['dark', 'light'] as const) test.describe(look, () => {
     await expect(part(page, 'Received and projected').locator('i[data-fig]')).toHaveCount(1);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      expect.soft(await sideways(page)).toBeLessThanOrEqual(0);
+      await expect.soft.poll(() => sideways(page)).toBeLessThanOrEqual(0);      // the bars follow the window in the next frame
       expect.soft(await faint(main(page))).toEqual([]);
       if (width < 720) expect.soft(await small(page)).toEqual([]);
     }

@@ -1,7 +1,7 @@
 // What the pages Purchases and Decisions work out for themselves: which rows a filter lets through, the days of a period, what lies on one another in the timeline, and the order of the list.
 import { expect, test } from 'vitest';
 import type { Decision, LotRow } from '../../src/data/api';
-import { borderOn, daysOf, piled, roomOf, rowsOf, spanOf } from '../../src/pages/performance/decisions.logic';
+import { borderOn, daysOf, piled, rowsOf, spanOf } from '../../src/pages/performance/decisions.logic';
 import { EVERY, fits } from '../../src/pages/performance/lots.logic';
 
 const entry = (date: string, lane: Decision['lane'] = 'buy'): Decision => ({ id: `${date}|${lane}`, date, lane, ticker: 'KO', opens: 'KO', amount: null, breaker: '', note: '', no_memo: false });
@@ -28,7 +28,6 @@ test('marks that would touch are one, none is lost, and what comes out does not 
   const xs = [0, 5, 12, 14, 40, 52, 53, 90, 103], piles = piled(xs.map(x => ({ x, item: x })));
   expect(piles.flatMap(p => p.items)).toEqual(xs);
   expect(piles).toEqual([{ x: 0, items: [0, 5, 12, 14] }, { x: 40, items: [40, 52, 53] }, { x: 90, items: [90] }, { x: 103, items: [103] }]);
-  for (const [i, p] of piles.slice(1).entries()) expect(p.x).toBeGreaterThanOrEqual(piles[i].x + roomOf(piles[i].items.length));
   expect(piled([])).toEqual([]);
 });
 

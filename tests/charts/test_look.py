@@ -145,5 +145,5 @@ def test_the_long_tail_is_one_line_but_what_is_held_directly_is_always_listed():
     assert len(a["rows"]) == look.ROWS + 1 and a["rows"][-1]["id"] == "ZZZ" and a["others"]["count"] == 30 - (look.ROWS - 1)
 
 
-def test_nothing_held_and_no_fund():
-    assert ask({})["funds"] == []
+def test_without_a_fund_there_is_none_to_open():
+    assert ask({}, {"AAA": 600})["funds"] == []

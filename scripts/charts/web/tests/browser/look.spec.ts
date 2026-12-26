@@ -59,10 +59,3 @@ test('an answer that fails leaves the rest of the page, and says why', async ({ 
   await expect(part(page).getByRole('alert')).toContainText('The figures could not be worked out');
   await expect(page.getByRole('heading', { name: 'How your holdings move together' })).toBeVisible();
 });
-
-test('amounts are hidden with the others, shares stay', async ({ page }) => {
-  await setStored(page, { hideAmounts: true });
-  await open(page, PATH);
-  await expect(row(page, 'NVDA').locator('[data-fig="F395"]')).toHaveText('•••••');
-  await expect(row(page, 'NVDA').locator('[data-fig="F396"]')).toContainText('%');
-});

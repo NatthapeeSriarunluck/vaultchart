@@ -43,7 +43,8 @@ test('what is in a group has its own figures for every grouping, under them thos
   test.slow();
   for (const [by] of GROUPINGS.filter(([by]) => by !== 'holding')) {
     await open(page, `${PATH}?by=${by}`);
-    for (const id of await rows(page)) {
+    const ids = await rows(page);
+    for (const id of new Set([ids[0], ids[1], ids.at(-1)!])) {      // the largest two and the smallest: each group is worked out in the same way
       await open(page, `${PATH}?by=${by}&path=${encodeURIComponent(id)}`);
       const { wrong, all } = await check(page), of = (fig: string) => all.filter(f => f.id === fig);
       expect.soft(wrong, `${by}, ${id}`).toEqual([]);

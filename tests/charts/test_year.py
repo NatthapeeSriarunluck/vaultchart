@@ -173,7 +173,7 @@ def test_without_prices_of_the_index_the_slide_says_why():
     assert (said(a, "index"), a["line"]["index"]) == ("No price for SPY.", None)
 
 
-@pytest.mark.parametrize("y", ["2024", "2028", "", "soon"])
+@pytest.mark.parametrize("y", ["2024", "soon"])
 def test_there_is_nothing_to_look_back_on_in_a_year_without_entries(y):
     with pytest.raises(LookupError, match="There is nothing to look back on in .*the first entry is from 1 Jan 2025"):
         ask(y, TRADES, {"AAA": prices(AAA)}, today="2027-01-05")

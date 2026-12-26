@@ -1058,6 +1058,9 @@ test('nothing animates for people who ask for less motion', async ({ page }) => 
     };
     addEventListener('transitionrun', note, true);
     addEventListener('animationstart', note, true);
+    // What the app moves by itself sends no event.
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, how) { seen.push({ what: `animate of ${this.tagName.toLowerCase()}`, ms: Number(typeof how === 'object' ? how.duration : how), moves: true }); return animate.call(this, frames, how); };
   });
   const { go } = await hold(page, portfolio('Total', 'USD'));
   await open(page, '/holdings');

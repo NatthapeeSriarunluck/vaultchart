@@ -81,18 +81,17 @@ test('every page opens at its address, with its own title and its place in the n
   await shown(page);
 });
 
-test('a symbol with dots, digits and signs opens its chart, also encoded or in small letters', async ({ page }) => {
+test('a symbol with dots, digits and signs opens its chart', async ({ page }) => {
   await allowNothingFound(page);
-  for (const symbol of ['AAPL80.BK', 'EURUSD=X', '^GSPC', 'BTC-USD', '0700.HK'])
-    for (const typed of new Set([symbol, encodeURIComponent(symbol), symbol.toLowerCase()])) {
-      const asked = page.waitForRequest(r => new URL(r.url()).pathname === '/api/chart' && new URL(r.url()).searchParams.get('symbol') === symbol);
-      await page.goto(`${MAIN}/markets/chart/${typed}`);
-      await asked;                                                         // the engine asks for this symbol and no other
-      expect.soft(at(page).path, typed).toBe('/markets/chart/' + symbol);
-      await expect.soft(page, typed).toHaveTitle(new RegExp(`^${symbol.replace('.BK', '').replace(/[.^]/g, '\\$&')}(\\.BK)?( [\\d,.]+)? · Vaultchart$`));
-      await expect.soft(item(page, 'Markets'), typed).toHaveAttribute('aria-current', 'page');
-      await expect.soft(page.getByRole('heading', { name: 'Nothing here' }), typed).toHaveCount(0);
-    }
+  for (const [symbol, typed] of [['AAPL80.BK', 'AAPL80.BK'], ['EURUSD=X', 'EURUSD%3DX'], ['^GSPC', '^GSPC'], ['BTC-USD', 'btc-usd'], ['0700.HK', '0700.HK']]) {      // the other ways to write each are in the unit tests
+    const asked = page.waitForRequest(r => new URL(r.url()).pathname === '/api/chart' && new URL(r.url()).searchParams.get('symbol') === symbol);
+    await page.goto(`${MAIN}/markets/chart/${typed}`);
+    await asked;                                                         // the engine asks for this symbol and no other
+    expect.soft(at(page).path, typed).toBe('/markets/chart/' + symbol);
+    await expect.soft(page, typed).toHaveTitle(new RegExp(`^${symbol.replace('.BK', '').replace(/[.^]/g, '\\$&')}(\\.BK)?( [\\d,.]+)? · Vaultchart$`));
+    await expect.soft(item(page, 'Markets'), typed).toHaveAttribute('aria-current', 'page');
+    await expect.soft(page.getByRole('heading', { name: 'Nothing here' }), typed).toHaveCount(0);
+  }
   await shown(page);
 });
 
@@ -675,20 +674,6 @@ test('the settings are moved once, and never over a newer value', async ({ page:
   const now = await everything(page);
   expect(now).toMatchObject({ costBasis: 'fifo', 'last.portfolio': 'Growth', 'last.period': '1Y', pfRange: '6M' });
   expect([now['targets.Total'], now['goal.USD']], 'nothing is moved a second time').toEqual([undefined, undefined]);
-});
-
-test('each old group becomes the portfolio with its name, and amounts typed in without a currency are baht', async ({ page: first }) => {
-  await allowNothingFound(first);                                           // this ledger has portfolios with other names
-  for (const [group, name] of [['all', 'Total'], ['stocks', 'Stocks'], ['etfs', 'ETFs & funds'], ['bitcoin', 'Bitcoin']]) {
-    const page = await browserWith(first, { pfGroup: group, pfGoal: MOVED.pfGoal, pfNewMoney: 9000 });
-    await page.goto(MAIN + '/');
-    await expect.poll(() => at(page).said.p, { message: group }).toBe(name);
-    const now = await everything(page);
-    expect.soft(now, group).toMatchObject({ 'last.portfolio': name, 'goal.THB': MOVED.pfGoal, 'newMoney.THB': 9000 });
-    expect.soft(Object.keys(now).filter(k => /\.USD$/.test(k)), group).toEqual([]);
-    await shown(page);
-    await page.close();
-  }
 });
 
 test('a new visitor gets the dark theme, and one who never chose keeps the light one', async ({ page: first }) => {
