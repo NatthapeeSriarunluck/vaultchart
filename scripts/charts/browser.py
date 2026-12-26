@@ -3,9 +3,11 @@
 Usage (from the repo root):
   scripts/py -m scripts.charts.browser [extra playwright arguments]
 
-Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both.
+Starts the app on the main and the short fixture, runs `npx playwright test` against them, and stops both. The tests that measure how quick
+the app is (tagged @alone) run after the others, with nothing beside them.
 """
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -40,6 +42,15 @@ def wait_for(url, server):
     raise RuntimeError(f"the fixture server at {url} did not start")
 
 
+def parts(extra):
+    """The arguments of each run of Playwright. Who asks for tests by title or line gets just those, in one run."""
+    if any(a.startswith(("-g", "--grep")) or re.search(r":\d+$", a) for a in extra):
+        return [extra]
+    # A file, or a shard, may have no @alone. Playwright empties its folder first, so the second run has one of its own: the traces of the first must stay.
+    alone = ["--grep=@alone", "--workers=1", "--pass-with-no-tests", "--output=test-results/alone"]
+    return [[*extra, "--grep-invert=@alone"], [*extra, *alone]]
+
+
 def main(extra):
     if not (CHARTS / "dist/index.html").is_file():
         print("Build the app first: npm run build in scripts/charts/web")
@@ -53,7 +64,8 @@ def main(extra):
                                             stdout=subprocess.DEVNULL))      # errors still show
             wait_for(url, servers[-1])
         npx = shutil.which("npx") or "npx"
-        return subprocess.run([npx, "playwright", "test", *extra], cwd=CHARTS / "web", env={**os.environ, **urls}).returncode
+        codes = [subprocess.run([npx, "playwright", "test", *part], cwd=CHARTS / "web", env={**os.environ, **urls}).returncode for part in parts(extra)]
+        return next((code for code in codes if code), 0)
     finally:
         for server in servers:
             server.terminate()
