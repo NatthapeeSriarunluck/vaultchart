@@ -1,5 +1,5 @@
 // Allocation: how the money is divided, by one measure and one grouping, as a map, a ring and a list; how concentrated it is; and how the holdings move together (docs/vaultchart/spec.md, 8.5).
-import { useEffect, useMemo, useRef, type ReactNode, type SyntheticEvent } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Link, drill, useChoice } from '../../app/place';
 import { TOTAL } from '../../app/routes';
 import { useHidden } from '../../app/settings';
@@ -14,7 +14,7 @@ import { Fig, marks, say } from '../../figures/Fig';
 import { BTN, Btn, Seg } from '../../ds/Button';
 import { cx } from '../../ds/cx';
 import type { PageProps } from '../parts';
-import { paint, tiled } from './Look';
+import { near, paint, tiled } from './Look';
 import { LookThrough } from './LookThrough';
 import { Matrix } from './Matrix';
 import { ShareList } from './ShareList';
@@ -52,12 +52,6 @@ function Divided({ D }: PageProps) {
   </Section>;
 }
 
-const keyOf = (el: Element | null) => { const at = el?.closest<HTMLElement>('[data-tile], [data-key]')?.dataset; return at?.tile ?? at?.key; };
-/** What the pointer or the focus is on, and the same group in the two other drawings, are marked. This changes no state, so the map is not laid out again. */
-function near(e: SyntheticEvent<HTMLElement>) {
-  const id = e.type === 'pointerleave' || e.type === 'blur' ? undefined : keyOf(e.target as Element);
-  for (const el of e.currentTarget.querySelectorAll<HTMLElement>('[data-tile], [data-key]')) el.toggleAttribute('data-near', id !== undefined && keyOf(el) === id);
-}
 /** What was pressed goes when a group opens or closes. The focus then goes to the way back, or to the row of the group one comes from. */
 function useFocus(open: string | undefined, box: { current: HTMLElement | null }, back: { current: HTMLElement | null }) {
   const was = useRef(open);
