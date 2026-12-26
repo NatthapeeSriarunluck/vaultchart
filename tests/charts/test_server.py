@@ -395,15 +395,41 @@ def test_the_trades_of_one_symbol_apply_a_split_older_than_two_years(live):
     assert (trade["qty"], trade["price"]) == (30, 10)                             # 3 x 10 shares at 100 / 10
 
 
-def test_a_holding_that_looks_sold_out_before_its_split_still_gets_todays_price(live):
+def later(monkeypatch, server, seconds):
+    now = server.outside.now() + seconds
+    monkeypatch.setattr(server.outside, "now", lambda: now)
+
+
+def test_a_holding_that_looks_sold_out_before_its_split_still_gets_todays_price(live, monkeypatch):
     live.closes["AAA.BK"] = {"2026-01-05": 100.0, "2026-05-19": 24.0}
     live.newer["AAA.BK"] = {"2026-05-20": 25.0}
     live.splits["AAA.BK"] = [("2026-03-02", 4)]
     live.rows = ["2026-01-05,AAA.BK,Buy,10,100,0,THB,", "2026-04-01,AAA.BK,Sell,10,30,0,THB,"]     # 10 bought, 10 sold, 30 still held
     assert live.server.sync_sheet(True)["ok"]
+    live.server.portfolio_route("/api/portfolio", {})
+    later(monkeypatch, live.server, 21)                  # the last five days are read once the whole history is not new
     answer = live.server.portfolio_route("/api/portfolio", {})
     (held,) = answer["holdings"]
     assert held["shares"]["value"] == 30 and held["price"]["value"] == 25 and held["value"]["value"] == 750
+
+
+def test_the_last_five_days_are_not_read_right_after_the_whole_history(live, monkeypatch):
+    live.closes.update({symbol: {"2026-05-18": 10.0} for symbol in ("SPY", "QQQ")})
+    server, asked, real = one_holding(live), [], live.server.fetch
+
+    def count(path, params):
+        symbol = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+        if params.get("range") == "5d" and symbol in live.closes:     # not what valuing the models asks for
+            asked.append(symbol)
+        return real(path, params)
+
+    monkeypatch.setattr(server, "fetch", count)
+    server.portfolio_route("/api/portfolio", {})
+    assert asked == ["THB=X"]                            # every baht figure depends on it
+    asked.clear()
+    later(monkeypatch, server, 21)
+    server.portfolio_route("/api/portfolio", {})
+    assert sorted(asked) == ["AAA.BK", "QQQ", "SPY", "THB=X"]
 
 
 def test_the_list_of_holdings_has_shares_after_a_split():
@@ -422,6 +448,58 @@ def one_holding(live):
     live.rows = ["2026-05-18,AAA.BK,Buy,10,10,0,THB,"]
     assert live.server.sync_sheet(True)["ok"]
     return live.server
+
+
+def history_reads(live, monkeypatch, *rows, symbol="AAA.BK"):
+    """A ledger of one symbol whose figures have been made once. Gives (server, clock, reads): `reads(seconds)` moves the clock
+    on, makes the figures again and says how often the symbol's whole history has been asked for."""
+    server, clock, asked = live.server, [1_000_000.0], []
+    live.closes[symbol] = {"2026-01-05": 100.0, "2026-05-19": 24.0}
+    live.rows = list(rows)
+
+    def yahoo(path, params):
+        if path.endswith("/" + symbol) and "period1" in params:
+            asked.append(clock[0])
+        return live.yahoo(path, params)
+
+    def reads(seconds=0):
+        clock[0] += seconds
+        server.load_desk(("SPY", "QQQ"))
+        return len(asked)
+
+    monkeypatch.setattr(server.outside, "now", lambda: clock[0])
+    monkeypatch.setattr(server, "fetch", yahoo)
+    assert server.sync_sheet(True)["ok"] and reads() == 1
+    return server, clock, reads
+
+
+SOLD = ("2026-01-05,AAA.BK,Buy,10,100,0,THB,", "2026-04-01,AAA.BK,Sell,10,30,0,THB,")
+
+
+def test_the_history_of_a_sold_ticker_is_kept_for_an_hour(live, monkeypatch):
+    _, _, reads = history_reads(live, monkeypatch, *SOLD)
+    assert [reads(16 * 60), reads(45 * 60)] == [1, 2]
+
+
+def test_buying_a_sold_ticker_again_reads_its_history_at_once(live, monkeypatch):
+    server, _, reads = history_reads(live, monkeypatch, *SOLD)
+    assert reads(16 * 60) == 1
+    live.rows.append("2026-05-19,AAA.BK,Buy,5,24,0,THB,")
+    server.sync_sheet(True)
+    assert reads() == 2
+
+
+@pytest.mark.parametrize("symbol, split", [("AAA.BK", [("2026-03-02", 4)]), ("SPY", [])], ids=["held after its split", "a benchmark"])
+def test_a_history_that_is_still_needed_is_read_every_quarter_hour(live, monkeypatch, symbol, split):
+    live.splits[symbol] = split                          # 10 bought and 10 sold: with the split, 30 are still held
+    _, _, reads = history_reads(live, monkeypatch, *(row.replace("AAA.BK", symbol) for row in SOLD), symbol=symbol)
+    assert reads(16 * 60) == 2
+
+
+def test_a_failed_reading_of_a_sold_tickers_history_is_retried_after_a_minute(live, monkeypatch):
+    _, _, reads = history_reads(live, monkeypatch, *SOLD)
+    del live.closes["AAA.BK"]                            # Yahoo has nothing for it now
+    assert [reads(61 * 60), reads(30), reads(31)] == [2, 2, 3]
 
 
 def test_a_sheet_read_while_the_figures_are_being_made_is_in_the_next_answer(live, monkeypatch):
