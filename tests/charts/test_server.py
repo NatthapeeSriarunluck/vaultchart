@@ -686,6 +686,94 @@ def test_a_memo_file_that_is_not_there_has_no_time(live, monkeypatch):
     assert source()["ok"] and source()["at"] == server._desk["at"] > 0
 
 
+class Sessions:
+    """A Yahoo that lists a New York day's sessions, and a clock in New York time that a test sets. Counts the reads."""
+
+    US = {"pre": ("04:00", "09:30"), "regular": ("09:30", "16:00"), "post": ("16:00", "20:00")}
+
+    def __init__(self, monkeypatch, windows=US, listed="2026-05-20"):
+        import scripts.charts.__main__ as server
+        self.server, self.reads, self.trade, self.down, self.clock = server, 0, "09:29", False, 0
+        self.periods = {name: {"start": self.at(a, listed), "end": self.at(b, listed)} for name, (a, b) in windows.items()}
+        monkeypatch.setattr(server, "_cache", {})
+        monkeypatch.setattr(server, "_periods", {})
+        monkeypatch.setattr(server, "fetch", self.yahoo)
+        monkeypatch.setattr(server.outside, "now", lambda: self.clock)
+
+    def at(self, hhmm, day="2026-05-20"):
+        return int(datetime.fromisoformat(f"{day}T{hhmm}:00-04:00").timestamp())
+
+    def yahoo(self, path, params):
+        self.reads += 1
+        if self.down:
+            raise OSError("no answer")
+        return {"chart": {"result": [{"meta": {"currentTradingPeriod": self.periods, "regularMarketPrice": 10, "gmtoffset": -4 * 3600},
+                                      "timestamp": [self.at(self.trade)], "indicators": {"quote": [{"close": [11]}]}}]}}
+
+    def read(self, hhmm):
+        """Whether asking at this time went to Yahoo."""
+        self.clock, before = self.at(hhmm[:5]) + int(hhmm[6:] or 0), self.reads
+        self.server.ext_now("AAA")
+        return self.reads > before
+
+
+@pytest.mark.parametrize("trade, asked, kept_until, read_again", [
+    ("03:00", "03:59", "03:59:59", "04:00"),       # pre-market opens the new day
+    ("09:29", "09:29", "09:29:29", "09:29:30"),    # pre-market, with a price
+    ("09:29", "15:58", "15:58:29", "15:58:30"),    # a price kept from before the open, in regular hours
+    ("10:00", "09:30", "09:39:59", "09:40"),       # regular hours, nothing to say: ten minutes at most
+    ("10:00", "15:58", "15:59:59", "16:00"),       # and never past the close
+    ("16:00", "16:00", "16:00:29", "16:00:30"),    # after hours
+    ("19:59", "20:00", "20:00:29", "20:00:30"),    # its last trades may still be arriving
+    ("19:59", "20:02", "20:11:59", "20:12"),       # night
+])
+def test_a_price_outside_regular_hours_is_kept_only_while_it_cannot_change(monkeypatch, trade, asked, kept_until, read_again):
+    yahoo = Sessions(monkeypatch)
+    yahoo.trade = trade
+    assert [yahoo.read(t) for t in (asked, kept_until, read_again)] == [True, False, True]
+
+
+def test_the_open_is_noticed_although_pre_market_said_nothing(monkeypatch):
+    yahoo = Sessions(monkeypatch)
+    yahoo.trade = "09:30"                          # a bar of the regular session, so the answer is None
+    assert [yahoo.read(t) for t in ("09:29", "09:29:30", "09:30")] == [True, True, True]
+
+
+def test_sessions_listed_for_an_earlier_day_still_set_the_times(monkeypatch):
+    yahoo = Sessions(monkeypatch, listed="2026-05-15")
+    yahoo.trade = "03:00"
+    assert [yahoo.read(t) for t in ("03:55", "03:59:59", "04:00", "04:00:30")] == [True, False, True, True]
+
+
+def test_a_failed_read_after_hours_is_tried_again_in_half_a_minute(monkeypatch):
+    yahoo = Sessions(monkeypatch)
+    assert yahoo.read("22:00")
+    yahoo.down = True
+    assert [yahoo.read(t) for t in ("22:10", "22:10:29", "22:10:30")] == [True, False, True]
+
+
+@pytest.mark.parametrize("windows", [
+    {"pre": ("10:00", "10:00"), "regular": ("10:00", "16:30"), "post": ("16:30", "16:30")},        # Bangkok and the like
+    {"pre": ("00:00", "00:00"), "regular": ("00:00", "23:59"), "post": ("23:59", "23:59")},        # FX and crypto
+    {name: ("00:00", "00:00") for name in ("pre", "regular", "post")},
+])
+def test_an_exchange_without_extended_sessions_is_not_asked_every_half_minute(monkeypatch, windows):
+    yahoo = Sessions(monkeypatch, windows)
+    yahoo.trade = "12:00"                          # within regular hours, or nowhere: no price either way
+    assert [yahoo.read(t) for t in ("12:00", "12:09:59", "12:10")] == [True, False, True]
+
+
+def test_every_caller_shares_one_reading_of_the_price_after_hours(monkeypatch):
+    yahoo = Sessions(monkeypatch)
+    assert yahoo.read("21:00")
+    handler = object.__new__(yahoo.server.Handler)
+    handler.path, handler.headers, sent = "/api/ext?symbols=AAA", {"Host": "localhost"}, []
+    handler.reply = lambda code, body, *a, **k: sent.append(body)
+    yahoo.clock = yahoo.at("21:09")
+    handler.do_GET()
+    assert sent == [{"AAA": yahoo.server.ext_now("AAA")}] and sent[0]["AAA"]["price"] == 11 and yahoo.reads == 1
+
+
 def at_once(*asks):
     """Run each ask on its own thread; what each got, or the error it raised."""
     got = [None] * len(asks)
