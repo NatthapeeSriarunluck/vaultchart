@@ -132,7 +132,7 @@ def build_text(text):
                            "fee": fee if action in ("DIVIDEND", "INTEREST") else 0.0,          # tax withheld
                            "amount": amount - (fee if action in ("DIVIDEND", "INTEREST") else 0.0),
                            "currency": (row.get("Currency") or "USD").upper(),
-                           "broker": broker.capitalize() if action == "BALANCE" and broker in BROKERS else "", "time": clock(row), "sheet": typed})
+                           "broker": broker.capitalize() if broker in BROKERS and action != "DIVIDEND" else "", "time": clock(row), "sheet": typed})
             continue
         p = book.setdefault(ticker, {"qty": 0.0, "cost": 0.0, "currency": (row.get("Currency") or "USD").upper(), "brokers": set()})
         first = broker

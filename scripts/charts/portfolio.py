@@ -9,10 +9,12 @@ Method, in short:
     are both net of fees. Both methods give the same total gain over time.
   * Display currency: every buy and sell is converted at that day's USD/THB rate, so gains include currency moves.
   * There need not be a cash ledger. Without one a buy counts as money coming in and a sell as money going out. A
-    portfolio's own Book is always like that: cash belongs to the Total only.
-  * Time-weighted return chains daily returns with those flows removed (it measures the picks, not the timing).
-    It is measured on the holdings alone: when cash is tracked, idle cash is left out, and the return of the
-    whole account, cash included, is kept beside it.
+    portfolio's own Book is always like that: the cash shown belongs to the Total only.
+  * Time-weighted return chains daily returns with the money flows removed (it measures the account, not the timing).
+    Two levels are kept: one of the holdings alone, and, when cash is tracked, one of the whole account, cash
+    included, where a deposit counts from the start of its day. The app shows the second as the time-weighted return
+    when there is one, as brokers and other trackers do, and the first beside it. A portfolio gets its own from a
+    second replay with the cash rows of its brokers (answers.py), with no Balance rows.
     Trades carry no time of day, so each day assumes existing holdings finish their move before new money arrives.
   * Trades made before a stock split are restated in post-split shares, to match split-adjusted prices.
   * Dividends: a Dividend row in the ledger is real income and counts in gains and returns. What a holding should have
@@ -219,7 +221,7 @@ class Book:
         self.level, self.steps = [], []                 # the time-weighted index (1 before the first day), and each day's return
         self.lost = []                                  # on how many days so far everything was lost; the index leaves them out, or it could not go on
         self.busy = []                                  # whether anything was held or bought that day
-        self.cash_level = []                            # the same with idle cash
+        self.cash_level, self.cash_lost = [], []        # the same two with idle cash
         self.cash, self.cash_day = None, []             # {currency: amount} now, and its worth on each day; None and [] without a cash ledger
         self.cash_gain = 0.0                            # what exchange rates did to the cash
         self.income = self.account_fees = 0.0
@@ -262,10 +264,15 @@ class Book:
         return self.price(ticker, end)[0], self.price(ticker, before)[0]
 
 
-def replay(trades, market, basis="average"):
+def tracks_cash(trades):
+    return any(t["action"] in ("DEPOSIT", "BALANCE") for t in trades)
+
+
+def replay(trades, market, basis="average", cash=None):
     """The Book of `trades` up to the market's last day, or None when there are none.
 
-    trades: [{date, ticker, action, qty, price, fee, currency, broker}], and `amount` for the cash rows."""
+    trades: [{date, ticker, action, qty, price, fee, currency, broker}], and `amount` for the cash rows.
+    cash: whether to track cash. Left out, it is tracked when the rows hold a Deposit or a Balance."""
     rows = in_order(trades, market.hist)
     if not rows:
         return None
@@ -284,9 +291,9 @@ def replay(trades, market, basis="average"):
             paid_by_day[day].append((ticker, amount))
     holdings, queues = book.holdings, defaultdict(list)                 # queues: ticker -> its lots, oldest first
     bought_ever = {t["ticker"] for t in rows if t["action"] == "BUY"}
-    tracked = any(t["action"] in ("DEPOSIT", "BALANCE") for t in rows)
+    tracked = tracks_cash(rows) if cash is None else cash
     cash, stated = defaultdict(float), {}                               # stated: (broker, currency) -> that broker's latest Balance row
-    level, cash_level, lost = 1.0, 1.0, 0
+    level, cash_level, lost, cash_lost = 1.0, 1.0, 0, 0
     value_before = held_before = 0.0
 
     for i, day in enumerate(book.dates):
@@ -425,7 +432,7 @@ def replay(trades, market, basis="average"):
             value += book.cash_day[-1]
         else:
             flow = into + account                   # no cash ledger: trades are the money flows
-        # Time-weighted return is measured on the holdings alone, cash left out, so idle cash does not dilute it.
+        # The level of the holdings alone, cash left out. It is what the falls and the daily figures are measured on.
         # Daily return in two legs, so a large buy neither dilutes nor inflates the day:
         #   leg A: what was already held moves from yesterday's close to today's close (or to its sale price);
         #   leg B: what was bought today moves from its purchase cost to today's close, or to its sale price if it was sold again.
@@ -447,8 +454,13 @@ def replay(trades, market, basis="average"):
             level *= 1 + step
         if tracked:                                 # the whole account, cash included: deposits count from the start of the day
             start = value_before + max(flow, 0.0)
-            cash_level *= 1 + ((value - value_before - flow) / start if start > EPS else 0.0)
+            whole = (value - value_before - flow) / start if start > EPS else 0.0
+            if whole <= ALL_LOST:
+                cash_lost += 1
+            else:
+                cash_level *= 1 + whole
             book.cash_level.append(cash_level)
+            book.cash_lost.append(cash_lost)
         book.steps.append(step if held_before > EPS else None)          # a day that began with nothing held has no return of its own
         book.busy.append(held_before > EPS or spent > EPS)
         book.level.append(level)

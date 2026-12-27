@@ -150,7 +150,7 @@ at([returns(), home()], 'dom', [
 at(returns(), 'dom', [
   ['F040', 'Same money in each benchmark: Today', 'portfolio.same_money[].today, yesterday', 'gain percent'],
   ['F043', 'Each benchmark: Today', 'portfolio.same_money[].session', 'percent'],
-  ['F055', 'Time-weighted with idle cash, all time', 'portfolio.methods.time_with_cash', 'percent'],
+  ['F055', 'Time-weighted, holdings alone, all time', 'portfolio.methods.time_holdings', 'percent'],
   ['F057', 'S&P 500 held throughout, a year', 'portfolio.methods.index_year', 'percent'],
 ]);
 at([returns(), opened('Total gain')], 'dom', [

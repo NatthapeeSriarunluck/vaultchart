@@ -13,8 +13,8 @@ from threading import RLock
 from . import insights, measures
 from .classify import classify
 from .measures import HALF_YEAR, METHODS, PERIODS, WINDOW, YEAR, Falls, Span
-from .portfolio import Market, kind_of, replay, underlying
-from .portfolios import TOTAL
+from .portfolio import Market, kind_of, replay, tracks_cash, underlying
+from .portfolios import TOTAL, cash_homes
 
 EPS = 1e-7
 SPY = "SPY"
@@ -26,6 +26,7 @@ WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 OLD_PRICE = 4                   # days after which a price is called old
 LEVEL = 0.0005                  # a gap smaller than this part of the most that the same money was worth in the index is no gap
 
+PORTFOLIO_CASH = ("DEPOSIT", "WITHDRAW", "INTEREST", "FEE")       # the cash rows a portfolio counts in its return with cash
 NO_MONEY = "No percentage: nothing was at work in this period, or more was taken out than was put to work."
 NO_RATE = "No single rate fits these deposits and withdrawals."
 SIX_MONTHS = f"Needs a period of at least {HALF_YEAR} days."
@@ -112,12 +113,28 @@ class Desk:
             book = replay(trades, self.market(base), basis)
             if not book:
                 raise LookupError(f"There are no trades in {name}.")
-            return View(book, name)
+            return View(book, name, self.with_cash(book, trades, name, base, basis))
         # What is kept does not know its Desk; only the copy a request gets does. Kept with it, the two would hold on to each other,
         # and every Desk that a new reading replaced would stay in memory until Python next looks for such circles.
         view = copy(self.keep(("view", base, basis, name), work))
         view.desk = self
         return view
+
+    def with_cash(self, book, trades, name, base, basis):
+        """The Track of a Book's holdings and cash together, of which only the time-weighted return is used, or None where cash is not tracked.
+
+        The Total's Book has it. A portfolio's Book holds no cash, so its trades are replayed once more with the cash rows of its
+        brokers: deposits, withdrawals, interest and fees. Balance rows stay with the Total: they speak for a whole broker."""
+        if name == TOTAL:
+            return measures.Track([], [], book.cash_level, lost=book.cash_lost) if book.cash is not None else None
+        if not tracks_cash(self.trades):
+            return None
+        homes = self.keep("cash homes", lambda: cash_homes(self.trades, self.placed))
+        mine = [t for t in self.trades if t["action"] in PORTFOLIO_CASH and homes.get(t.get("broker", ""), homes[""]) == name]
+        whole = replay(trades + mine, self.market(base), basis, cash=True)
+        before = book.offset - whole.offset             # a deposit can come before the first purchase
+        gone = whole.cash_lost[before - 1] if before else 0
+        return measures.Track([], [], whole.cash_level[before:], whole.cash_level[before - 1] if before else 1.0, lost=[n - gone for n in whole.cash_lost[before:]])
 
     def answer(self, route, view, *extra):
         """An answer, worked out on the first request."""
@@ -128,9 +145,9 @@ class Desk:
 class View:
     """A Book with what several answers need from it, each worked out once. Desk.view() adds the Desk it is of, as `desk`."""
 
-    def __init__(self, book, name):
+    def __init__(self, book, name, whole=None):
         self.book, self.name = book, name
-        self.me = measures.Track(book.value, book.flow, book.level, busy=book.busy, lost=book.lost)
+        self.me = measures.Track(book.value, book.flow, book.level, busy=book.busy, lost=book.lost, whole=whole)
         self.end = len(book.dates) - 1
         self.all = Span("ALL", -1, self.end)
         self.spans = {p: measures.span(p, book.dates) for p in PERIODS}
@@ -325,7 +342,7 @@ def a_year(v, who, method):
 def methods(v):
     whole = v.returns("me", v.all, "ALL", a_year=False)
     return {"simple": whole["simple"], "time": whole["time"], "money_whole": whole["money"], "money_year": a_year(v, "me", "money"),
-            "time_with_cash": since_start(v.book.cash_level[-1] - 1, "time", "") if v.book.cash is not None else None, "index_year": a_year(v, SPY, "time")}
+            "time_holdings": since_start(v.me.holdings(v.all), "time", NO_MONEY) if v.me.whole else None, "index_year": a_year(v, SPY, "time")}
 
 
 def same_money(v, ticker):

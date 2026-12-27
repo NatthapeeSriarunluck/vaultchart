@@ -91,9 +91,11 @@ V0 start value, V1 value at T, F net money in during the period.
 
 It is never below −1: a commission can cost more than what was held, but no more than everything can be lost. A day of −1 does not reach into later periods, which chain their own days only. A day on which all that was bought cost nothing counts as a day with nothing bought.
 
-A dividend without a ticker enters only in Total. Interest and fee rows enter nowhere: they come from the account, not from what is held. They do count in the total gain, in the simple and money-weighted returns, and with idle cash.
+A dividend without a ticker enters only in Total. Interest and fee rows enter nowhere: they come from the account, not from what is held. They do count in the total gain, in the simple and money-weighted returns, and with cash.
 
-"With idle cash" (Total only): the day's return is (V − V(day before) − F) ÷ (V(day before) + F if F is positive).
+**With cash.** When the ledger has a Deposit or a Balance row, `time` is not the chain above but this one: the day's return is (W − W(day before) − F) ÷ (W(day before) + F if F is positive), where W is the holdings plus the cash and F the money in less the money out, both of the context. It is still `null` where the chain above is. The chain above stays what the falls, the daily figures and the risk figures are measured on, and gives F055, the holdings alone.
+
+For Total, W and F are the value and the money in of section 2. A portfolio has cash of its own for this only: its buys, sales and dividends, and the Deposit, Withdraw, Interest and Fee rows of its brokers, run as in section 2 without balance checks. A broker's rows count in the portfolio that has the most of its Buy rows, the first by name of equals; a row that names no known broker counts in the portfolio with the most Buy rows of all.
 
 **The same money in an index** (`SPY`, `QQQ`; price in the context's currency, on the day). Net each day's money. Money in buys units at that day's price. Money out sells units, but never more than the position is worth: it is emptied and the rest is not taken. So the index's own net money in can differ from the portfolio's. Index figures use the index position's V0, V1 and its own money in and out for `simple` and `money`. For `time` it is the price at T over the price on the start date, minus 1.
 
@@ -160,7 +162,7 @@ A key names only the parts that vary, always in this order, joined by one space:
 | F050, F192; F049 | Deepest fall, `ALL`; days from that high to that low |
 | F193 `part=from`, `part=to` | Its dates, as text; `null` when there was no fall |
 | F051, F134 | Projected income ÷ value; ÷ cost |
-| F054, F055 | Time-weighted `ALL`; with idle cash (Total) |
+| F054, F055 | Time-weighted `ALL`; the holdings alone (only where cash is kept) |
 | F056 `part=year`, `part=whole` | Money-weighted `ALL`: yearly rate (`null` if D is under 365), and r for the whole period |
 | F057 | SPY's price return over `ALL`, a year (`null` if D is under 365) |
 | F060, F061 | Unrealized gain from prices: Σ (value − cost, both in the holding's own currency) at T's rate. From currency: the rest |

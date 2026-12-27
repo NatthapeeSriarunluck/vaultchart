@@ -277,10 +277,41 @@ def shares_at(ticker, d):
 
 # ---------------------------------------------------------------- 2. cash and money in
 
-def run_cash():
+KNOWN_BROKERS = ("dime", "webull", "wealthx", "bitkub", "krungsri", "ktam", "lh", "settrade", "innovestx")
+CASH_COUNTED = any(r["action"] in ("Deposit", "Balance") for r in LEDGER)  # whether the ledger keeps cash at all
+
+
+def cash_broker(r):
+    """The broker a row names, in small letters, or None: the Broker column, else the first word of the note."""
+    name = (r["broker"] or (r["note"] or "").split(" ")[0]).strip(" ;,").lower()
+    return name if name in KNOWN_BROKERS else None
+
+
+def cash_home():
+    """Section 4, with cash: {broker: the portfolio its cash rows count in}, and under None the one for rows that name no such broker."""
+    bought = defaultdict(lambda: defaultdict(int))
+    for r in LEDGER:
+        if r["action"] == "Buy" and r["ticker"] in PORTFOLIO_OF:
+            bought[cash_broker(r)][PORTFOLIO_OF[r["ticker"]]] += 1
+            bought["all"][PORTFOLIO_OF[r["ticker"]]] += 1
+    most = lambda count: min(count, key=lambda name: (-count[name], name))
+    return {b: most(count) for b, count in bought.items() if b}, most(bought["all"]) if bought["all"] else None
+
+
+def cash_rows_of(portfolio):
+    """The rows that move a context's cash. A portfolio has its own trades and the cash rows of its brokers, and no balance checks."""
+    if portfolio == "Total":
+        return LEDGER
+    homes, other = cash_home()
+    names = set(tickers_of(portfolio))
+    return [r for r in LEDGER if (r["ticker"] in names and r["action"] in ("Buy", "Sell", "Dividend"))
+            or (r["action"] in ("Deposit", "Withdraw", "Interest", "Fee") and homes.get(cash_broker(r), other) == portfolio)]
+
+
+def run_cash(portfolio="Total"):
     """Cash at the end of each day, the money in or out, and the gaps found by balance checks."""
     by_day = defaultdict(list)
-    for r in LEDGER:
+    for r in cash_rows_of(portfolio):
         by_day[r["date"]].append(r)
     cash = {"THB": Fraction(0), "USD": Fraction(0)}
     newest_balance = {}  # (broker, currency) -> amount
@@ -344,6 +375,16 @@ class Series:
         names = tickers_of(portfolio)
         self.first = 0 if self.total else INDEX_OF[min(rows)]
         self.H, self.V, self.F, self.chain, self.idle, self.held_before = [], [], [], [], [], []
+        own_cash, own_flows = (CASH, TOTAL_FLOWS) if self.total else run_cash(portfolio)[:2] if CASH_COUNTED else ({}, [])
+        own = defaultdict(float)
+        for d, c, amount in own_flows:
+            own[d] += 0.0   # every day with money in or out, in the order of the days
+        own_net = defaultdict(Fraction)
+        for d, c, amount in own_flows:
+            own_net[d, c] += amount
+        for (d, c), amount in own_net.items():
+            own[d] += convert(amount, c, ccy, d)
+        prev_w = 0.0
         shares, exact = dict.fromkeys(names, 0.0), dict.fromkeys(names, Fraction(0))
         net = defaultdict(Fraction)
         for d, c, amount in TOTAL_FLOWS:
@@ -382,9 +423,12 @@ class Series:
             self.F.append(f)
             self.held_before.append(prev_h > 0)
             self.chain.append(daily_return(h, prev_h, bought, proceeds, income, worth - bought, resold))
-            base = prev_v + max(f, 0.0)
-            self.idle.append((v - prev_v - f) / base if base else 0.0)
-            prev_h, prev_v = h, v
+            w = h + sum(convert(own_cash[d][c], c, ccy, d) for c in ("THB", "USD")) if own_cash else h
+            base = prev_w + max(own[d], 0.0)
+            self.idle.append((w - prev_w - own[d]) / base if base else 0.0)
+            prev_h, prev_v, prev_w = h, v, w
+        # what the time-weighted return is read from: with cash where the ledger keeps cash, else the holdings alone
+        self.timed = (self.chain, self.idle) if CASH_COUNTED else self.chain
 
 
 def daily_return(h, prev_h, bought, proceeds, income, g, resold=0.0):
@@ -446,6 +490,14 @@ def span(s, period):
 
 
 def chain_return(returns, days):
+    if isinstance(returns, tuple):  # (the holdings' chain, the chain with cash): the second, where the first has a return at all
+        holdings, with_cash = returns
+        if chain_return(holdings, days) is None:
+            return None
+        level = 1.0
+        for i in days:
+            level *= 1 + with_cash[i]
+        return level - 1
     level, any_day = 1.0, False
     for i in days:
         if returns[i] is not None:
@@ -963,9 +1015,9 @@ def single_figures(out, ccy, portfolio, hold):
     income_year = sum(projected(ccy, hold).values())
     out.put("F051", ratio(income_year, value))
     out.put("F134", ratio(income_year, cost))
-    out.put("F054", returns(all_, s.V, s.F, "time", s.chain))
-    if total:
-        out.put("F055", chain_return(s.idle, all_.days))
+    out.put("F054", returns(all_, s.V, s.F, "time", s.timed))
+    if CASH_COUNTED:
+        out.put("F055", chain_return(s.chain, all_.days))
     whole = money_return(all_, 0.0, s.V[-1], s.F, yearly=False)
     out.put("F056", yearly_rate(whole, all_.D), part="year")
     out.put("F056", whole, part="whole")
@@ -1069,7 +1121,7 @@ def period_figures(out, ccy, portfolio):
         out.put("F071", gain_over(sp, spy_value, spy_own) if sp else None, period=period)
 
         for method in METHODS:
-            mine = returns(sp, s.V, s.F, method, s.chain) if sp else None
+            mine = returns(sp, s.V, s.F, method, s.timed) if sp else None
             out.put("F154", mine, period=period, method=method)
             for bench in BENCHES:
                 theirs = index_return(ccy, portfolio, bench, sp, method) if sp else None
@@ -1158,7 +1210,7 @@ def calendar_figures(out, ccy, portfolio, hold):
         for row, days in buckets(s, name_of).items():
             sp = calendar_span(s, days)
             for method in METHODS:
-                mine = returns(sp, s.V, s.F, method, s.chain, yearly=False)
+                mine = returns(sp, s.V, s.F, method, s.timed, yearly=False)
                 theirs = index_return(ccy, portfolio, "SPY", sp, method, yearly=False)
                 out.put("F158", mine, row=row, method=method)
                 out.put("F159", theirs, row=row, method=method)
@@ -1180,15 +1232,15 @@ def calendar_figures(out, ccy, portfolio, hold):
     for k in range(7):
         d = T - k * DAY
         if today - k >= s.first:
-            out.put("F073", s.chain[today - k], row=d.isoformat(), view="day")
+            out.put("F073", chain_return(s.timed, [today - k]), row=d.isoformat(), view="day")
         end = T - timedelta(days=7 * k)
         days = [i for i in range(today - 7 * k - 6, today - 7 * k + 1) if i >= s.first]
         if days:
-            out.put("F073", chain_return(s.chain, days), row=end.isoformat(), view="week")
+            out.put("F073", chain_return(s.timed, days), row=end.isoformat(), view="week")
         row = month_of(shift_months(T.replace(day=1), -k))
         days = [INDEX_OF[d] for d in buckets(s, month_of).get(row, [])]
         if days:
-            out.put("F073", chain_return(s.chain, days), row=row, view="month")
+            out.put("F073", chain_return(s.timed, days), row=row, view="month")
 
 
 def holding_figures(out, ccy, portfolio, hold):
@@ -1727,7 +1779,7 @@ def year_figures(out, ccy):
 
         ends = [i for i in sp.days if i == sp.end or (DAYS[i] + DAY).month != DAYS[i].month]
         for i in dict.fromkeys((sp.start, *ends)):
-            level = chain_return(s.chain, range(sp.first, i + 1)) if i in sp.days else 0.0         # nothing yet while nothing was ever held in it
+            level = chain_return(s.timed, range(sp.first, i + 1)) if i in sp.days else 0.0         # nothing yet while nothing was ever held in it
             for part, v in (("value", s.V[i]), ("index", same[i]), ("investments", level)):
                 out.put("F390", v, row=f"{row}|{DAYS[i]}", part=part)
 
@@ -1780,7 +1832,7 @@ def chart_figures(out, ccy, portfolio):
             put("F013", returns(sp, spy_value, spy_own, "simple"), bench="SPY")
             put("F014", gain_over(sp, s.V, s.F))
             for method in METHODS:
-                put("F161", returns(sp, s.V, s.F, method, s.chain, yearly=False), method=method)
+                put("F161", returns(sp, s.V, s.F, method, s.timed, yearly=False), method=method)
                 for bench in BENCHES:
                     put("F161", index_return(ccy, portfolio, bench, sp, method, yearly=False),
                         method=method, bench=bench)

@@ -23,7 +23,7 @@ One purchase of a **Holding**, with its date, quantity and price.
 _Avoid_: Tranche, buy
 
 **Portfolio**:
-A named set of **Holdings**. Every **Holding** belongs to exactly one **Portfolio**, and a **Portfolio** holds no **Cash**.
+A named set of **Holdings**. Every **Holding** belongs to exactly one **Portfolio**, and a **Portfolio** holds no **Cash**: the cash of its brokers counts only in its **Time-weighted return**.
 _Avoid_: Group, sleeve, bucket, account
 
 **Cash**:
@@ -85,7 +85,7 @@ The yearly rate that the money earned, given when each deposit and withdrawal ha
 _Avoid_: IRR, MWR (in text shown to the reader)
 
 **Time-weighted return**:
-The return of the investments themselves, with the effect of deposit and withdrawal timing removed.
+The return of the account, with the effect of deposit and withdrawal timing removed. Where the ledger keeps **Cash**, the cash that waits beside the **Holdings** counts in it, as in a broker's own figure; where it keeps none, it is the return of the **Holdings** alone.
 _Avoid_: TWR (in text shown to the reader)
 
 **Same money in the index**:
@@ -93,7 +93,7 @@ What the **Total** or a **Holding** would be worth if every deposit, purchase, s
 _Avoid_: Benchmark value, counterfactual, what-if
 
 **Fall from the high**:
-How far the investments stand below their highest level so far, on the **Time-weighted return**. Money put in or taken out is no part of it.
+How far the investments stand below their highest level so far, on the **Time-weighted return** of the **Holdings** alone. Money put in or taken out is no part of it.
 _Avoid_: Drawdown (in text shown to the reader), % off high
 
 ### Whether to act

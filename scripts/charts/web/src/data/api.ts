@@ -110,7 +110,7 @@ export type Summary = {
 export type Methods = {
   simple: Figure;
   time: Figure;
-  time_with_cash: Figure | null;
+  time_holdings: Figure | null;
   money_year: Figure;
   money_whole: Figure;
   index_year: Figure;

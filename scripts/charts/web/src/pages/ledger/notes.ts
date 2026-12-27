@@ -14,8 +14,9 @@ export const notes = (base: string): Note[] => [
     'Over a year or more it is a rate for a year, over a shorter period the rate for that period. Performance has both for all time under “By method”. In the charts and in the grid by month it is never made yearly.',
     'Now and then more than one rate fits, and then the one nearest to zero is shown. When none fits there is a dash with the reason.'] },
   { name: 'Time-weighted return', text: [
-    'The return of each day, one multiplied by the next. What was held when the day began goes from the close before to the close of the day; what was bought that day goes from its cost to the close.',
-    'It is measured on the holdings alone. Cash, interest and fees charged to the account are no part of it, and recorded dividends are. “Time-weighted with idle cash” on Performance is the same for the whole account.'] },
+    'The return of each day, one multiplied by the next.',
+    'Where the ledger keeps cash, it is measured on the account: the holdings and the cash beside them, with interest and fees, and a deposit counts from the start of its day. That is how a broker measures it. A portfolio counts the deposits and withdrawals of the brokers it mostly buys at. “Time-weighted, holdings alone” on Performance leaves the cash out, and so do the falls and the risk figures.',
+    'Where the ledger keeps no cash, it is measured on the holdings alone: what was held when the day began goes from the close before to the close of the day; what was bought that day goes from its cost to the close.'] },
   { name: 'Periods', text: [
     'A period starts from the close of the same date a week, some months or a year earlier. When the earlier month is shorter it starts from that month’s last day. “YTD” starts from the close of 31 December, and “All” from nothing, before the first trade or deposit.',
     'A period that starts before the first entry of the **Ledger** has a dash with the reason. For a single holding there is no dash: when it was bought later, it starts from nothing.',

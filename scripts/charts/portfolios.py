@@ -5,6 +5,7 @@ type. The Total is every portfolio together plus the cash, so no portfolio can b
 """
 import csv
 import io
+from collections import Counter, defaultdict
 
 from .classify import OTHER
 from .portfolio import kind_of, underlying
@@ -52,3 +53,15 @@ def place(tickers, hist, listed):
     used = set(placed.values())
     order = [name for name in dict.fromkeys([*(listed or {}).values(), *BY_TYPE]) if name in used]
     return placed, order, sorted(t for t in tickers if listed is not None and t not in listed)
+
+
+def cash_homes(trades, placed):
+    """{broker: the portfolio its cash counts in}: the one with the most of that broker's purchases, the first by name of equals.
+    Under "" is the portfolio with the most of all of them, for a cash row that names no broker or one that never traded."""
+    rows = defaultdict(Counter)
+    for t in trades:
+        if t["action"] == "BUY" and t["ticker"] in placed:
+            rows[t.get("broker", "")][placed[t["ticker"]]] += 1
+            rows[None][placed[t["ticker"]]] += 1
+    most = lambda count: min(count, key=lambda name: (-count[name], name))
+    return {"": most(rows[None]), **{broker: most(count) for broker, count in rows.items() if broker}} if rows else {}

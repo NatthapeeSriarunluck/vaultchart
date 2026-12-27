@@ -132,7 +132,7 @@ class Methods(TypedDict):
     """Since the first trade, each way of measuring."""
     simple: Figure
     time: Figure
-    time_with_cash: Figure | None
+    time_holdings: Figure | None
     money_year: Figure
     money_whole: Figure
     index_year: Figure                         # the S&P 500 fund's own price, a year

@@ -11,8 +11,8 @@ export function Methods({ main: D }: ReturnsPart) {
   const { methods: m, summary: s } = D;
   const ways: Way[] = [
     ['F009', 'Simple, all time', s.total.pct, 'The total gain as a share of what is net invested.', { part: 'pct' }],
-    ['F054', 'Time-weighted, all time', m.time, 'How the investments did, whatever was put in or taken out and when.'],
-    ['F055', 'Time-weighted with idle cash, all time', m.time_with_cash, 'The same with the cash that waited beside them counted in.'],
+    ['F054', 'Time-weighted, all time', m.time, m.time_holdings ? 'How the account did, cash included, whatever was put in or taken out and when.' : 'How the investments did, whatever was put in or taken out and when.'],
+    ['F055', 'Time-weighted, holdings alone, all time', m.time_holdings, 'The same without the cash that waited beside them.'],
     ['F056', 'Money-weighted, all time', m.money_whole, 'What your own money earned, given when it came and went.', { part: 'whole' }],
     ['F056', 'Money-weighted, a year', m.money_year, 'The same as a steady rate a year, to set beside the index below.', { part: 'year' }],
     ['F057', 'S&P 500 held throughout, a year', m.index_year, 'What the index gave a year to someone who bought on the first day and held.', { toned: false }],

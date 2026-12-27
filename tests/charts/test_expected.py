@@ -225,13 +225,13 @@ def test_a_day_never_loses_more_than_everything(tmp_path):
         assert c["F154"]["period=1M method=time"] == pytest.approx(0.1)
 
 
-def test_interest_and_account_fees_are_no_part_of_the_time_weighted_return(tmp_path):
-    # 1,000 in, 5 at 100 bought, which go to 110: +10%. With 50 of interest and a fee of 20 the account made 80 on 1,000.
+def test_interest_and_account_fees_count_only_in_the_time_weighted_return_with_cash(tmp_path):
+    # 1,000 in, 5 at 100 bought, which go to 110: +10% on the holdings. With 50 of interest and a fee of 20 the account made 80 on 1,000.
     rows = ["2025-01-01,,Deposit,,1000", "2025-01-01,AAA,Buy,5,100", "2025-01-02,,Interest,,50", "2025-01-03,,Fee,,20"]
     total, = contexts(small(tmp_path, rows, {"AAA": {"2025-01-01": 100, "2025-01-05": 110}}, date(2025, 1, 10)), "Total")
-    assert total["F154"]["period=ALL method=time"] == pytest.approx(0.1)
+    assert total["F154"]["period=ALL method=time"] == pytest.approx(1050 / 1000 * 1030 / 1050 * 1080 / 1030 - 1)       # with cash
     assert total["F154"]["period=ALL method=simple"] == pytest.approx(0.08)
-    assert total["F055"][""] == pytest.approx(1050 / 1000 * 1030 / 1050 * 1080 / 1030 - 1)       # with idle cash
+    assert total["F055"][""] == pytest.approx(0.1)                                               # the holdings alone
 
 
 def test_free_shares(tmp_path):
