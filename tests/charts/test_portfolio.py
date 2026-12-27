@@ -529,14 +529,14 @@ def test_a_month_has_its_own_return_however_often_everything_was_lost_before():
 
 
 @pytest.mark.parametrize("deposit", [1000, None])
-def test_interest_and_account_fees_are_no_part_of_the_time_weighted_return(deposit):
-    """5 AAA go from 100 to 110. Interest of 50 and a fee of 20 are the account's: they count in the gain, not in what the holdings returned."""
+def test_interest_and_account_fees_count_only_in_the_time_weighted_return_with_cash(deposit):
+    """5 AAA go from 100 to 110. Interest of 50 and a fee of 20 are the account's: they count in the gain and, where cash is kept, in the
+    time-weighted return, never in what the holdings alone returned."""
     trades = [cash_row("2026-01-01", "DEPOSIT", deposit)] if deposit else []
     trades += [trade("2026-01-01", "AAA", "BUY", 5, 100), cash_row("2026-01-02", "INTEREST", 50.0), cash_row("2026-01-03", "FEE", 20.0)]
     a = answer(trades, {"AAA": prices({"2026-01-01": 100, "2026-01-04": 110})})
-    assert time_of(a) == pytest.approx(0.1) and value(a["summary"]["total"]["amount"]) == pytest.approx(80)
-    if deposit:
-        assert value(a["methods"]["time_with_cash"]) == pytest.approx(0.08)
+    assert time_of(a) == pytest.approx(0.08 if deposit else 0.1) and value(a["summary"]["total"]["amount"]) == pytest.approx(80)
+    assert a["methods"]["time_holdings"] is None if not deposit else value(a["methods"]["time_holdings"]) == pytest.approx(0.1)
 
 
 @pytest.mark.parametrize("stray", ["ZZZ", "AAA"])
@@ -621,8 +621,8 @@ def test_deposits_turn_on_cash_tracking():
     assert value(a["cash"]["value"]) == pytest.approx(300) and value(s["value"]) == pytest.approx(960)
     assert value(s["net_invested"]) == pytest.approx(900) and value(s["total"]["amount"]) == pytest.approx(60)
     assert value(s["unrealized"]["amount"]) == pytest.approx(60)
-    assert value(a["methods"]["time"]) == pytest.approx(0.10)                        # the holdings alone: 600 grew to 660
-    assert value(a["methods"]["time_with_cash"]) == pytest.approx(0.06)              # 60 earned on the whole 1,000; the withdrawal changes nothing
+    assert value(a["methods"]["time"]) == pytest.approx(0.06)                        # 60 earned on the whole 1,000; the withdrawal changes nothing
+    assert value(a["methods"]["time_holdings"]) == pytest.approx(0.10)               # the holdings alone: 600 grew to 660
     assert [x - 1 for x in b.level] == pytest.approx([0, 0.10, 0.10])
     assert value(row(a["allocation"]["groups"]["kind"]["value"], "Cash")["amount"]) == pytest.approx(300) and not b.unmatched
     assert (value(holding(a, "AAA")["low_52w"]), value(holding(a, "AAA")["high_52w"])) == (100, 110)

@@ -288,8 +288,8 @@ INTENDED = [
      lambda c, k, got, was: k["period"] in UNDER_SIX_MONTHS and got is None),
     ("F177 F178 F179 F182 F186 F187 F190 F191", "six calendar months are long enough, also when they have 181 days",
      lambda c, k, got, was: k["period"] == "6M" and got is not None and was is None),
-    ("F073 F154 F158 F160 F161 F165 F168 F172 F173 F181 F182 F184 F189 F190", "interest and account fees are no part of the time-weighted return",
-     lambda c, k, got, was: c["group"] == "all" and k.get("method", "time") == "time" and both(got, was) and abs(got - was) < 0.002),
+    ("F073 F154 F158 F160 F161 F165 F168 F172 F173 F181 F182 F184 F189 F190", "the time-weighted return counts the cash kept beside the holdings, as a broker's does",
+     lambda c, k, got, was: k.get("method", "time") == "time" and both(got, was)),
     ("F011 F016 F047 F048 F049 F174 F175 F176 F179 F188 F191", "one fall, on the time-weighted return from the period's own start",
      lambda c, k, got, was: both(got, was)),
     ("F174", "a period without a fall has no day of its deepest fall",
@@ -454,7 +454,7 @@ def test_requests_that_arrive_together_make_one_replay(monkeypatch):
 @pytest.mark.parametrize("name", ["main", "short"])
 def test_a_replaced_desk_leaves_memory_at_once(made, name):
     """Nothing it kept may point back at it: such a circle stays until Python's garbage collection, and a new Desk comes every 20 seconds."""
-    assert made[name]["replaced"] == {"kept": ["/api/grid", "/api/holding", "/api/lots", "/api/portfolio", "/api/series", "/api/trades", "daily", "lines", "market", "memos", "view"], "gone": True}
+    assert made[name]["replaced"] == {"kept": ["/api/grid", "/api/holding", "/api/lots", "/api/portfolio", "/api/series", "/api/trades", *["cash homes"] * (name == "main"), "daily", "lines", "market", "memos", "view"], "gone": True}      # the short ledger keeps no cash
 
 
 def test_a_request_can_finish_with_the_desk_that_was_replaced_meanwhile():

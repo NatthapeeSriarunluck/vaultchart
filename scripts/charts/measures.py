@@ -174,10 +174,12 @@ class Track:
 
     level: the daily index behind the time-weighted return (for an index fund, its price); its value before the first day is `origin`.
     busy: for a portfolio, whether anything was held or bought on each day.
-    lost: for a portfolio, on how many days so far everything was lost. The level leaves those days out."""
+    lost: for a portfolio, on how many days so far everything was lost. The level leaves those days out.
+    whole: for a portfolio whose cash is counted, the Track of holdings and cash together. The time-weighted return is then
+           read from its level; `level` stays the index of the holdings alone, which the falls use."""
 
-    def __init__(self, value, flow, level, origin=1.0, busy=None, lost=None):
-        self.value, self.flow, self.level, self.origin, self.busy, self.lost = value, flow, level, origin, busy, lost
+    def __init__(self, value, flow, level, origin=1.0, busy=None, lost=None, whole=None):
+        self.value, self.flow, self.level, self.origin, self.busy, self.lost, self.whole = value, flow, level, origin, busy, lost, whole
         self.moves = [i for i, f in enumerate(flow) if f]
         self.moved = [flow[i] for i in self.moves]
 
@@ -203,6 +205,12 @@ class Track:
         return money_rate(self.at(s.start), self.at(s.end), [(share(i), self.flow[i]) for i in self.moves[self.within(s)]], guess)
 
     def time(self, s):
+        """With the cash that waited beside the holdings, where it is counted."""
+        alone = self.holdings(s)
+        return alone if not self.whole or alone is None else self.whole.holdings(s)
+
+    def holdings(self, s):
+        """The time-weighted return of the holdings alone."""
         if self.busy and not any(self.busy[i] for i in s.inside()):
             return None                             # nothing was at work, which is not a return of zero
         if self.lost and self.lost[s.end] > (self.lost[s.start] if s.start >= 0 else 0):
@@ -215,7 +223,7 @@ class Track:
 
     def falls(self, s):
         """The Falls of a portfolio's investments, money in and out left aside; None where there is no time-weighted return."""
-        if self.time(s) is None:
+        if self.holdings(s) is None:
             return None
         gone, start = (self.lost[s.start], self.level[s.start]) if s.start >= 0 else (0, self.origin)
         return Falls([0.0 if lost > gone else level for level, lost in zip(self.level, self.lost)], s, start)

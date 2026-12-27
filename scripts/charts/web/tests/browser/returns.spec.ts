@@ -293,10 +293,10 @@ test('on a phone the way to the Year in review has the height of a finger', asyn
   expect((await page.getByRole('link', { name: /^Year in review/ }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
 
-test('only the Total has cash, so only there is a return with idle cash', async ({ page }) => {
-  for (const [p, count] of [['Total', 1], ['Quality', 0]] as const) {
+test('where cash is kept, the return of the holdings alone stands beside the one with cash', async ({ page }) => {
+  for (const [p, count] of [['Total', 1], ['Quality', 1]] as const) {
     await open(page, `/performance?p=${p}`);
-    await expect(part(page, 'By method').getByRole('rowheader', { name: /^Time-weighted with idle cash/ }), p).toHaveCount(count);
+    await expect(part(page, 'By method').getByRole('rowheader', { name: /^Time-weighted, holdings alone/ }), p).toHaveCount(count);
   }
   await expect(part(page, 'The finding')).toContainText('Quality +');
   expect((await rows(page))[0]).toBe('Quality');

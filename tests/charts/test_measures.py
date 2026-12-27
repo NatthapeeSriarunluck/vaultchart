@@ -45,7 +45,8 @@ def test_the_worked_example_of_the_spec():
     assert (value(s["value"]), value(s["net_invested"]), value(s["total"]["amount"])) == pytest.approx((2420, 2100, 320))
     simple, money, time = returns(a, "ALL")
     assert simple == pytest.approx(320 / 2100)                                        # 15.24%
-    assert time == pytest.approx(110 / 100 * 121 / 110 - 1)                           # 21.00%
+    assert time == pytest.approx(2200 / (1000 + 1100) * 121 / 110 - 1)                # 15.24%: with cash, a deposit counts from the start of its day
+    assert value(a["methods"]["time_holdings"]) == pytest.approx(110 / 100 * 121 / 110 - 1)       # 21.00%, the holdings alone
     assert money == pytest.approx(0.1550, abs=5e-5)                                   # 15.50%
     assert 1000 * (1 + money) + 1100 * (1 + money) ** (354 / 365) == pytest.approx(2420)
 
@@ -55,7 +56,7 @@ def test_returns_with_a_deposit_in_the_middle_of_the_period():
     # P3: V0 1,000, 1,100 in at half time, V1 2,420. 1,000 x 1.21 + 1,100 x 1.1 = 2,420, so money-weighted is 21%.
     # The old approximation (modified Dietz) gave 320 / (1,000 + 550) = 20.65%.
     a = month(cash_row("2026-04-16", "DEPOSIT", 1100.0), trade("2026-04-16", "AAA", "BUY", 10, 110), cash_row("2026-03-01", "DEPOSIT", 1000.0))
-    assert returns(a) == pytest.approx((320 / 2100, 0.21, 0.21))
+    assert returns(a) == pytest.approx((320 / 2100, 0.21, 320 / 2100))            # time-weighted with cash: the deposit counts from the start of its day
 
 
 def test_returns_with_a_withdrawal_in_the_period():

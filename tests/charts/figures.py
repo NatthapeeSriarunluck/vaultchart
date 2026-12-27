@@ -54,7 +54,7 @@ def portfolio(a, extra=False):
     put("F193", a["falls"]["investments_to"] or None, part="to")
     put("F194", a["falls"]["investments_now"])
     put("F054", m["time"])
-    put("F055", m["time_with_cash"])
+    put("F055", m["time_holdings"])
     put("F056", m["money_year"], part="year")
     put("F056", m["money_whole"], part="whole")
     put("F057", m["index_year"])
