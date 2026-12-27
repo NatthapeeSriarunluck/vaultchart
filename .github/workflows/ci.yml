@@ -1,8 +1,9 @@
 name: CI
 
-# Only started by hand: Actions > CI > Run workflow. The checks of a pull request run in the preview that Vercel builds of it
-# (scripts/charts/vercel_checks.sh). GitHub charges nothing for these runners while the repository is public.
+# Runs for every pull request, with the browser tests, which the preview that Vercel builds of it leaves out (scripts/charts/vercel_checks.sh).
+# Also by hand: Actions > CI > Run workflow. GitHub charges nothing for these runners while the repository is public.
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       browser:
@@ -75,7 +76,7 @@ jobs:
           scripts/py -m pytest -q ${{ matrix.tests }}
 
   browser:
-    if: github.event_name == 'workflow_dispatch' && inputs.browser
+    if: github.event_name == 'pull_request' || inputs.browser
     name: browser (${{ matrix.part }} of 12)
     strategy:
       fail-fast: false
@@ -101,7 +102,7 @@ jobs:
           npm ci --prefix scripts/charts/web
           cd scripts/charts/web && npx playwright install --with-deps --no-shell chromium
           mkdir -p ~/.fonts # the title font of the app has a stand-in until it is loaded: Georgia, or on Linux Gelasio, which is as wide
-          curl -sSfL --retry 3 -o ~/.fonts/Gelasio.ttf 'https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/gelasio/Gelasio%5Bwght%5D.ttf'
+          curl -sSfL --retry 7 -o ~/.fonts/Gelasio.ttf 'https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/gelasio/Gelasio%5Bwght%5D.ttf'
 
       - name: Browser tests
         run: |
